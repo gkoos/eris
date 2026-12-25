@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -137,10 +138,9 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	}
 
 	if req.Rebuild {
-		// The WAL and shared-memory sidecars belong to the file being replaced. A database
-		// reached through a symlink is replaced at its target, so the link keeps working
-		// and keeps sharing its lock.
-		target, err := db.ResolveDBPath(dbPath)
+		// The WAL and shared-memory sidecars belong to the file being replaced. db.Open
+		// derives its path with filepath.Abs, so the rebuild removes that same file.
+		target, err := filepath.Abs(dbPath)
 		if err != nil {
 			return nil, fmt.Errorf("index rebuild failed to resolve db path: %w", err)
 		}

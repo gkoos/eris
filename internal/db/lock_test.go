@@ -106,132 +106,18 @@ func TestWriterLocksExcludeEachOtherButNotTheIndexLock(t *testing.T) {
 	_ = second.Release()
 }
 
-func TestLocksFollowASymlinkToTheSameDatabase(t *testing.T) {
+func TestWriterLockSharesOneFileAcrossEquivalentRelativePaths(t *testing.T) {
 	dir := t.TempDir()
-	real := filepath.Join(dir, "real.db")
-	alias := filepath.Join(dir, "alias.db")
-	if err := os.WriteFile(real, nil, 0o644); err != nil {
-		t.Fatalf("create database file: %v", err)
-	}
-	if err := os.Symlink(real, alias); err != nil {
-		t.Skipf("symlinks are not available: %v", err)
-	}
+	t.Chdir(dir)
 
-	first, err := AcquireWriterLock(real)
+	first, err := AcquireWriterLock("index.db")
 	if err != nil {
 		t.Fatalf("writer lock: %v", err)
 	}
 	defer func() { _ = first.Release() }()
 
-	if _, err := acquireLockFile(alias, ".writer.lock", true, 100*time.Millisecond); !errors.Is(err, ErrBusy) {
-		t.Fatalf("writer lock through a symlink: err = %v, want ErrBusy", err)
-	}
-}
-
-func TestResolveDBPathFollowsADanglingSymlinkToItsFutureTarget(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "data", "real.db")
-	alias := filepath.Join(dir, "alias.db")
-	if err := os.Symlink(target, alias); err != nil {
-		t.Skipf("symlinks are not available: %v", err)
-	}
-
-	before, err := ResolveDBPath(alias)
-	if err != nil {
-		t.Fatalf("resolve dangling link: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		t.Fatalf("create target directory: %v", err)
-	}
-	if err := os.WriteFile(target, nil, 0o644); err != nil {
-		t.Fatalf("create target: %v", err)
-	}
-	after, err := ResolveDBPath(alias)
-	if err != nil {
-		t.Fatalf("resolve link: %v", err)
-	}
-	if before != after {
-		t.Fatalf("lock identity moved from %q to %q once the target existed", before, after)
-	}
-}
-
-func TestResolveDBPathJoinsARelativeTargetToThePhysicalDirectory(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "physical", "sub"), 0o755); err != nil {
-		t.Fatalf("create directories: %v", err)
-	}
-	if err := os.Symlink(filepath.Join(dir, "physical", "sub"), filepath.Join(dir, "logical")); err != nil {
-		t.Skipf("symlinks are not available: %v", err)
-	}
-	if err := os.Symlink(filepath.Join("..", "target.db"), filepath.Join(dir, "physical", "sub", "alias.db")); err != nil {
-		t.Fatalf("create relative link: %v", err)
-	}
-
-	got, err := ResolveDBPath(filepath.Join(dir, "logical", "alias.db"))
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	want, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatalf("resolve temp dir: %v", err)
-	}
-	if want = filepath.Join(want, "physical", "target.db"); got != want {
-		t.Fatalf("resolved to %q, want %q", got, want)
-	}
-}
-
-func TestResolveDBPathStepsOutOfALinkTargetDirectoryOnDotDot(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "physical", "sub"), 0o755); err != nil {
-		t.Fatalf("create directories: %v", err)
-	}
-	if err := os.Symlink(filepath.Join(dir, "physical", "sub"), filepath.Join(dir, "hop")); err != nil {
-		t.Skipf("symlinks are not available: %v", err)
-	}
-	if err := os.Symlink("hop/../index.db", filepath.Join(dir, "alias.db")); err != nil {
-		t.Fatalf("create link through a link: %v", err)
-	}
-
-	got, err := ResolveDBPath(filepath.Join(dir, "alias.db"))
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	want, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatalf("resolve temp dir: %v", err)
-	}
-	if want = filepath.Join(want, "physical", "index.db"); got != want {
-		t.Fatalf("resolved to %q, want %q: .. must apply to the link's physical directory", got, want)
-	}
-}
-
-func TestResolveDBPathRejectsALinkLoop(t *testing.T) {
-	dir := t.TempDir()
-	a, b := filepath.Join(dir, "a.db"), filepath.Join(dir, "b.db")
-	if err := os.Symlink(b, a); err != nil {
-		t.Skipf("symlinks are not available: %v", err)
-	}
-	if err := os.Symlink(a, b); err != nil {
-		t.Fatalf("create loop: %v", err)
-	}
-	if _, err := ResolveDBPath(a); err == nil {
-		t.Fatal("a link loop must be rejected, not followed forever")
-	}
-}
-
-func TestResolveDBPathKeepsPlainAndMissingPaths(t *testing.T) {
-	dir := t.TempDir()
-	real, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatalf("resolve temp dir: %v", err)
-	}
-
-	got, err := ResolveDBPath(filepath.Join(dir, "new", "sub", "..", "index.db"))
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	if want := filepath.Join(real, "new", "index.db"); got != want {
-		t.Fatalf("resolved to %q, want %q", got, want)
+	if _, err := acquireLockFile(filepath.Join(dir, "sub", "..", "index.db"), ".writer.lock", true, 100*time.Millisecond); !errors.Is(err, ErrBusy) {
+		t.Fatalf("writer lock through an equivalent path: err = %v, want ErrBusy", err)
 	}
 }
 

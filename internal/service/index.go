@@ -124,6 +124,16 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	}
 	defer func() { _ = lock.Release() }()
 
+	// Runs that write take turns, so the embedding identity checked below is still the
+	// stored one when this run writes its vectors. A rebuild already has the index alone.
+	if !req.Rebuild {
+		writer, err := db.AcquireWriterLock(dbPath)
+		if err != nil {
+			return nil, fmt.Errorf("index writer lock failed: %w", err)
+		}
+		defer func() { _ = writer.Release() }()
+	}
+
 	if req.Rebuild {
 		// The WAL and shared-memory sidecars belong to the file being replaced.
 		for _, path := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
@@ -372,7 +382,10 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	}
 
 	// Record the crawl the index was built from, so a later report can show how
-	// stale the index is relative to the crawler output.
+	// stale the index is relative to the crawler output. A scoped run that read no
+	// crawler output has no crawl to describe: writing its empty snapshot would replace
+	// the latest one and hide that the untouched crawler sources may be stale, so the
+	// previous snapshot stays in force with its original indexing time.
 	snapshot := db.CorpusSnapshot{
 		RunID:       run.ID,
 		StartedAt:   crawl.StartedAt,
@@ -382,12 +395,21 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		SeedCount:   crawl.SeedCount,
 		PageCount:   crawl.PageCount,
 	}
-	if err := db.RecordCorpusSnapshot(ctx, database, run.ID, snapshot); err != nil {
-		return nil, fmt.Errorf("index corpus snapshot failed: %w", err)
+	if req.Scoped && len(crawls) == 0 {
+		previous, err := db.LatestCorpusSnapshot(ctx, database)
+		if err != nil {
+			return nil, fmt.Errorf("index corpus snapshot failed: %w", err)
+		}
+		if previous != nil {
+			snapshot = *previous
+		}
+	} else {
+		if err := db.RecordCorpusSnapshot(ctx, database, run.ID, snapshot); err != nil {
+			return nil, fmt.Errorf("index corpus snapshot failed: %w", err)
+		}
+		// The recorded row derives IndexedAt from the run, so report the same value here.
+		snapshot.IndexedAt = run.StartedAt.UTC().Format(time.RFC3339Nano)
 	}
-	// The recorded row derives IndexedAt from the run, so report the same value here.
-	snapshot.IndexedAt = run.StartedAt.UTC().Format(time.RFC3339Nano)
-
 	dbStats, err := db.GetStats(ctx, database)
 	if err != nil {
 		return nil, fmt.Errorf("index db stats failed: %w", err)

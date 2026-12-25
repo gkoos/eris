@@ -117,6 +117,40 @@ func TestScopedDeleteRefusesToRunWithoutASource(t *testing.T) {
 	}
 }
 
+func TestScopedRefreshOfAFilesSourceKeepsTheCrawlSnapshot(t *testing.T) {
+	ctx := context.Background()
+	crawled := writeSourceFolder(t, "text")
+	notes := writeNotesFolder(t, map[string]string{"a.md": "# A\n\nbody"})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+
+	metadata := `{"last_completed_crawl_completed_at": "2999-01-01T10:05:00Z", "last_successful_crawl_completed_at": "2999-01-01T10:05:00Z", "pages": {"1": {"local_path": "a.md", "title": "Page", "space_key": "ENG", "source_url": "https://example.test/1"}}}`
+	if err := os.WriteFile(filepath.Join(crawled, "metadata.json"), []byte(metadata), 0o644); err != nil {
+		t.Fatalf("write metadata: %v", err)
+	}
+	sources := []indexer.Source{{ID: "wiki", Folder: crawled}, {ID: "notes", Folder: notes}}
+	if _, err := Index(ctx, IndexRequest{Sources: sources, DBPath: dbPath}); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+
+	resp, err := Index(ctx, IndexRequest{Sources: sources[1:], DBPath: dbPath, Scoped: true})
+	if err != nil {
+		t.Fatalf("scoped index: %v", err)
+	}
+	if resp.Corpus.CompletedAt != "2999-01-01T10:05:00Z" {
+		t.Fatalf("response snapshot = %+v, want the crawl of the untouched source", resp.Corpus)
+	}
+
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = database.Close() }()
+	stored, err := db.LatestCorpusSnapshot(ctx, database)
+	if err != nil || stored == nil || stored.CompletedAt != "2999-01-01T10:05:00Z" {
+		t.Fatalf("stored snapshot = %+v, %v, want the crawl completion kept so staleness is still detected", stored, err)
+	}
+}
+
 func TestDefaultIndexIsStillFullReplacement(t *testing.T) {
 	_, _, dbPath, both, words := scopedFixture(t)
 

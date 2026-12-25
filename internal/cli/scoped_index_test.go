@@ -36,8 +36,19 @@ func TestScopedIndexKeepsOtherSourcesFromTheCommandLine(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &payload); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, out)
 	}
-	if deleted, _ := payload["deleted"].(float64); deleted != 0 {
-		t.Fatalf("deleted = %v, want 0 because source two is out of scope", payload["deleted"])
+	documents, ok := payload["documents"].(map[string]any)
+	if !ok {
+		t.Fatalf("payload has no documents object: %+v", payload)
+	}
+	deleted, ok := documents["deleted"].(float64)
+	if !ok {
+		t.Fatalf("documents.deleted = %v, want a number", documents["deleted"])
+	}
+	if deleted != 0 {
+		t.Fatalf("documents.deleted = %v, want 0 because source two is out of scope", deleted)
+	}
+	if payload["scoped"] != true {
+		t.Fatalf("scoped = %v, want true", payload["scoped"])
 	}
 }
 

@@ -81,6 +81,31 @@ func TestWaiterGetsTheLockOnceItIsReleased(t *testing.T) {
 	_ = waiter.Release()
 }
 
+func TestWriterLocksExcludeEachOtherButNotTheIndexLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.db")
+	first, err := AcquireWriterLock(path)
+	if err != nil {
+		t.Fatalf("first writer: %v", err)
+	}
+	shared, err := acquireLock(path, false, 100*time.Millisecond)
+	if err != nil {
+		t.Fatalf("shared index lock while a writer is held: %v", err)
+	}
+	_ = shared.Release()
+
+	if _, err := acquireLockFile(path, ".writer.lock", true, 100*time.Millisecond); !errors.Is(err, ErrBusy) {
+		t.Fatalf("second writer: err = %v, want ErrBusy", err)
+	}
+	if err := first.Release(); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	second, err := AcquireWriterLock(path)
+	if err != nil {
+		t.Fatalf("writer after release: %v", err)
+	}
+	_ = second.Release()
+}
+
 func TestReleaseOnNilLockIsSafe(t *testing.T) {
 	var lock *Lock
 	if err := lock.Release(); err != nil {

@@ -118,7 +118,13 @@ func ResolveDBPath(path string) (string, error) {
 			return "", err
 		}
 		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(absPath), target)
+			// A relative target is relative to the directory that physically holds the link,
+			// which differs from the path it was reached by when a parent is itself a link.
+			dir, err := filepath.EvalSymlinks(filepath.Dir(absPath))
+			if err != nil {
+				return "", err
+			}
+			target = filepath.Join(dir, target)
 		}
 		absPath = filepath.Clean(target)
 	}

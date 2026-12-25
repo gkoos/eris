@@ -155,6 +155,31 @@ func TestResolveDBPathFollowsADanglingSymlinkToItsFutureTarget(t *testing.T) {
 	}
 }
 
+func TestResolveDBPathJoinsARelativeTargetToThePhysicalDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "physical", "sub"), 0o755); err != nil {
+		t.Fatalf("create directories: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "physical", "sub"), filepath.Join(dir, "logical")); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+	if err := os.Symlink(filepath.Join("..", "target.db"), filepath.Join(dir, "physical", "sub", "alias.db")); err != nil {
+		t.Fatalf("create relative link: %v", err)
+	}
+
+	got, err := ResolveDBPath(filepath.Join(dir, "logical", "alias.db"))
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	want, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("resolve temp dir: %v", err)
+	}
+	if want = filepath.Join(want, "physical", "target.db"); got != want {
+		t.Fatalf("resolved to %q, want %q", got, want)
+	}
+}
+
 func TestReleaseOnNilLockIsSafe(t *testing.T) {
 	var lock *Lock
 	if err := lock.Release(); err != nil {

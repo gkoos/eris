@@ -166,6 +166,15 @@ func RunWithFacets(ctx context.Context, database *sql.DB, provider embedding.Pro
 	}
 	req.Filters.Candidate = req.CandidateK
 
+	// Check the identity before spending a query embedding on an index that cannot serve it,
+	// so a mismatch is reported as such even when the embedding service is down. The check
+	// repeats inside the snapshot, in case a publish changes the identity in between.
+	if req.Mode == "vector" || req.Mode == "hybrid" {
+		if err := checkVectorIdentity(ctx, database, provider); err != nil {
+			return Response{}, err
+		}
+	}
+
 	// The query vector is computed before the snapshot opens, so the snapshot is never held
 	// open across a network call.
 	var queryVector []float32
@@ -199,11 +208,7 @@ func searchSnapshot(ctx context.Context, ex db.Executor, provider embedding.Prov
 	// vectors from another identity scores zero everywhere and would silently
 	// return "no results" instead of reporting the mismatch.
 	if req.Mode == "vector" || req.Mode == "hybrid" {
-		manifest, err := db.EmbeddingManifest(ctx, ex)
-		if err != nil {
-			return Response{}, fmt.Errorf("query embedding manifest: %w", err)
-		}
-		if err := verifyEmbeddingIdentity(provider, manifest); err != nil {
+		if err := checkVectorIdentity(ctx, ex, provider); err != nil {
 			return Response{}, err
 		}
 		req.Filters.EmbeddingName = provider.Name()
@@ -556,6 +561,15 @@ func normalizeScores(candidates []db.Candidate, selector func(db.Candidate) floa
 // stored identity is authoritative: a provider mismatch, a missing API key or a
 // re-index with a different model all land here instead of degrading into empty
 // results.
+func checkVectorIdentity(ctx context.Context, ex db.Executor, provider embedding.Provider) error {
+	manifest, err := db.EmbeddingManifest(ctx, ex)
+	if err != nil {
+		return fmt.Errorf("query embedding manifest: %w", err)
+	}
+
+	return verifyEmbeddingIdentity(provider, manifest)
+}
+
 func verifyEmbeddingIdentity(provider embedding.Provider, manifest *db.Manifest) error {
 	if manifest == nil || manifest.Chunks == 0 {
 		return fmt.Errorf(

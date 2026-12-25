@@ -1188,6 +1188,7 @@ func ApplyDocumentPlan(ctx context.Context, database Executor, doc DocumentRecor
 		return fmt.Errorf("database is nil")
 	}
 	doc.ID = strings.TrimSpace(doc.ID)
+	doc.PageID = strings.TrimSpace(doc.PageID)
 
 	switch plan.Status {
 	case "skipped":

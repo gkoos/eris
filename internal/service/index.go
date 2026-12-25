@@ -364,6 +364,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	var deleted int64
 	var pruned int
 	var snapshot db.CorpusSnapshot
+	var dbStats *db.Stats
 	// Everything the run changes is published in this one transaction, so a failure leaves
 	// the index exactly as it was: no document without its vectors, no source half refreshed.
 	err = db.InTransaction(ctx, database, func(tx *sql.Tx) error {
@@ -417,15 +418,21 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		}
 
 		snapshot, err = recordSnapshot(ctx, tx, run, req.Scoped, crawl, len(crawls))
-		return err
+		if err != nil {
+			return err
+		}
+
+		// Read inside the transaction, so a failure here rolls the publication back
+		// instead of reporting an error for a run that already committed.
+		dbStats, err = db.GetStats(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("index db stats failed: %w", err)
+		}
+
+		return nil
 	})
 	if err != nil {
 		return nil, err
-	}
-
-	dbStats, err := db.GetStats(ctx, database)
-	if err != nil {
-		return nil, fmt.Errorf("index db stats failed: %w", err)
 	}
 
 	emit(ProgressEvent{Event: "finished", Done: len(documents), Total: len(documents), Summary: &ProgressSummary{

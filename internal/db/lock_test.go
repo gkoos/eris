@@ -180,6 +180,61 @@ func TestResolveDBPathJoinsARelativeTargetToThePhysicalDirectory(t *testing.T) {
 	}
 }
 
+func TestResolveDBPathStepsOutOfALinkTargetDirectoryOnDotDot(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "physical", "sub"), 0o755); err != nil {
+		t.Fatalf("create directories: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "physical", "sub"), filepath.Join(dir, "hop")); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+	if err := os.Symlink("hop/../index.db", filepath.Join(dir, "alias.db")); err != nil {
+		t.Fatalf("create link through a link: %v", err)
+	}
+
+	got, err := ResolveDBPath(filepath.Join(dir, "alias.db"))
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	want, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("resolve temp dir: %v", err)
+	}
+	if want = filepath.Join(want, "physical", "index.db"); got != want {
+		t.Fatalf("resolved to %q, want %q: .. must apply to the link's physical directory", got, want)
+	}
+}
+
+func TestResolveDBPathRejectsALinkLoop(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.db"), filepath.Join(dir, "b.db")
+	if err := os.Symlink(b, a); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+	if err := os.Symlink(a, b); err != nil {
+		t.Fatalf("create loop: %v", err)
+	}
+	if _, err := ResolveDBPath(a); err == nil {
+		t.Fatal("a link loop must be rejected, not followed forever")
+	}
+}
+
+func TestResolveDBPathKeepsPlainAndMissingPaths(t *testing.T) {
+	dir := t.TempDir()
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("resolve temp dir: %v", err)
+	}
+
+	got, err := ResolveDBPath(filepath.Join(dir, "new", "sub", "..", "index.db"))
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if want := filepath.Join(real, "new", "index.db"); got != want {
+		t.Fatalf("resolved to %q, want %q", got, want)
+	}
+}
+
 func TestReleaseOnNilLockIsSafe(t *testing.T) {
 	var lock *Lock
 	if err := lock.Release(); err != nil {

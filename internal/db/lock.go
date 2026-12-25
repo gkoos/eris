@@ -89,55 +89,79 @@ func acquireLockFile(dbPath string, suffix string, exclusive bool, timeout time.
 	}
 }
 
-// maxSymlinkDepth bounds how many links in a chain are followed before giving up.
+// maxSymlinkDepth bounds how many links are followed before giving up.
 const maxSymlinkDepth = 40
 
-// ResolveDBPath returns the one path every name for a database resolves to: the link chain is
-// followed even when its target does not exist yet, and the directory is resolved, so a
-// dangling link and the file created through it share a lock, and a rebuild replaces the
-// file the link points at instead of the link.
+// ResolveDBPath returns the one path every name for a database resolves to. It walks the
+// path one component at a time in filesystem order, so a ".." after a link steps out of the
+// link's physical directory and a relative target is read from the directory that holds the
+// link. A component that does not exist yet is kept as it is, so a dangling link and the file
+// created through it share a lock, and a rebuild replaces the file the link points at instead
+// of the link.
 func ResolveDBPath(path string) (string, error) {
-	absPath, err := filepath.Abs(strings.TrimSpace(path))
-	if err != nil {
-		return "", err
+	path = strings.TrimSpace(path)
+	if !filepath.IsAbs(path) {
+		workingDir, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		path = workingDir + string(filepath.Separator) + path
 	}
 
-	for depth := 0; ; depth++ {
-		if depth > maxSymlinkDepth {
+	root := filepath.VolumeName(path) + string(filepath.Separator)
+	current := root
+	pending := splitPath(path[len(filepath.VolumeName(path)):])
+
+	links := 0
+	for len(pending) > 0 {
+		component := pending[0]
+		pending = pending[1:]
+
+		switch component {
+		case ".":
+			continue
+		case "..":
+			if current != root {
+				current = filepath.Dir(current)
+			}
+			continue
+		}
+
+		next := filepath.Join(current, component)
+		info, err := os.Lstat(next)
+		if errors.Is(err, fs.ErrNotExist) {
+			current = next
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			current = next
+			continue
+		}
+
+		links++
+		if links > maxSymlinkDepth {
 			return "", fmt.Errorf("too many symbolic links in %q", path)
 		}
-		info, err := os.Lstat(absPath)
-		if errors.Is(err, fs.ErrNotExist) || (err == nil && info.Mode()&os.ModeSymlink == 0) {
-			break
-		}
+		target, err := os.Readlink(next)
 		if err != nil {
 			return "", err
 		}
-		target, err := os.Readlink(absPath)
-		if err != nil {
-			return "", err
+		if filepath.IsAbs(target) {
+			root = filepath.VolumeName(target) + string(filepath.Separator)
+			current = root
+			target = target[len(filepath.VolumeName(target)):]
 		}
-		if !filepath.IsAbs(target) {
-			// A relative target is relative to the directory that physically holds the link,
-			// which differs from the path it was reached by when a parent is itself a link.
-			dir, err := filepath.EvalSymlinks(filepath.Dir(absPath))
-			if err != nil {
-				return "", err
-			}
-			target = filepath.Join(dir, target)
-		}
-		absPath = filepath.Clean(target)
+		pending = append(splitPath(target), pending...)
 	}
 
-	parent, err := filepath.EvalSymlinks(filepath.Dir(absPath))
-	if errors.Is(err, fs.ErrNotExist) {
-		return absPath, nil
-	}
-	if err != nil {
-		return "", err
-	}
+	return current, nil
+}
 
-	return filepath.Join(parent, filepath.Base(absPath)), nil
+func splitPath(path string) []string {
+	return strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == filepath.Separator })
 }
 
 // Release drops the lock. It is safe to call on a nil Lock.

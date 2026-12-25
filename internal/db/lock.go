@@ -48,14 +48,14 @@ func acquireLockFile(dbPath string, suffix string, exclusive bool, timeout time.
 	if dbPath == "" {
 		return nil, fmt.Errorf("db path is empty")
 	}
-	absPath, err := filepath.Abs(dbPath)
+	absPath, err := ResolveDBPath(dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("resolve db path %q: %w", dbPath, err)
 	}
 	if err := os.MkdirAll(filepath.Dir(absPath), 0755); err != nil {
 		return nil, fmt.Errorf("create db parent directory: %w", err)
 	}
-	absPath, err = canonicalPath(absPath)
+	absPath, err = ResolveDBPath(absPath)
 	if err != nil {
 		return nil, fmt.Errorf("resolve db path %q: %w", dbPath, err)
 	}
@@ -89,17 +89,44 @@ func acquireLockFile(dbPath string, suffix string, exclusive bool, timeout time.
 	}
 }
 
-// canonicalPath resolves symlinks so every name for one database file derives the same lock
-// file. A database that does not exist yet is resolved through its parent directory.
-func canonicalPath(absPath string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(absPath)
-	if err == nil {
-		return resolved, nil
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
+// maxSymlinkDepth bounds how many links in a chain are followed before giving up.
+const maxSymlinkDepth = 40
+
+// ResolveDBPath returns the one path every name for a database resolves to: the link chain is
+// followed even when its target does not exist yet, and the directory is resolved, so a
+// dangling link and the file created through it share a lock, and a rebuild replaces the
+// file the link points at instead of the link.
+func ResolveDBPath(path string) (string, error) {
+	absPath, err := filepath.Abs(strings.TrimSpace(path))
+	if err != nil {
 		return "", err
 	}
+
+	for depth := 0; ; depth++ {
+		if depth > maxSymlinkDepth {
+			return "", fmt.Errorf("too many symbolic links in %q", path)
+		}
+		info, err := os.Lstat(absPath)
+		if errors.Is(err, fs.ErrNotExist) || (err == nil && info.Mode()&os.ModeSymlink == 0) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		target, err := os.Readlink(absPath)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(absPath), target)
+		}
+		absPath = filepath.Clean(target)
+	}
+
 	parent, err := filepath.EvalSymlinks(filepath.Dir(absPath))
+	if errors.Is(err, fs.ErrNotExist) {
+		return absPath, nil
+	}
 	if err != nil {
 		return "", err
 	}

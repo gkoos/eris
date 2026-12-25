@@ -187,7 +187,13 @@ func TestScopedRunOnAnEmptyIndexMayEmbed(t *testing.T) {
 }
 
 func TestScopedFilesRefreshWithoutAnySnapshotStillRecordsOne(t *testing.T) {
-	_, _, dbPath, both, _ := scopedFixture(t)
+	notes := writeNotesFolder(t, map[string]string{"a.md": "# A\n\nbody"})
+	other := writeNotesFolder(t, map[string]string{"b.md": "# B\n\nbody"})
+	sources := []indexer.Source{{ID: "notes", Type: indexer.TypeFiles, Folder: notes}, {ID: "other", Type: indexer.TypeFiles, Folder: other}}
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	if _, err := Index(context.Background(), IndexRequest{Sources: sources, DBPath: dbPath}); err != nil {
+		t.Fatalf("seed index: %v", err)
+	}
 	database, err := db.Open(dbPath)
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -197,13 +203,39 @@ func TestScopedFilesRefreshWithoutAnySnapshotStillRecordsOne(t *testing.T) {
 		t.Fatalf("clear snapshots: %v", err)
 	}
 
-	resp, err := Index(context.Background(), IndexRequest{Sources: both[:1], DBPath: dbPath, Scoped: true})
+	resp, err := Index(context.Background(), IndexRequest{Sources: sources[:1], DBPath: dbPath, Scoped: true})
 	if err != nil {
 		t.Fatalf("scoped index: %v", err)
 	}
 	stored, err := db.LatestCorpusSnapshot(context.Background(), database)
 	if err != nil || stored == nil || stored.RunID != resp.RunID || resp.Corpus.IndexedAt == "" {
 		t.Fatalf("stored = %+v, %v; response = %+v, want a snapshot for this run", stored, err, resp.Corpus)
+	}
+	if stored.PageCount != 2 {
+		t.Fatalf("snapshot page count = %d, want every document in the index", stored.PageCount)
+	}
+}
+
+func TestScopedRunRefusesWhenAnotherSourceLacksVectors(t *testing.T) {
+	_, _, dbPath, both, _ := scopedFixture(t)
+	ctx := context.Background()
+	provider := embeddingtest.New(8)
+	if _, err := Index(ctx, IndexRequest{Sources: both, DBPath: dbPath, Provider: provider}); err != nil {
+		t.Fatalf("index with vectors: %v", err)
+	}
+
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = database.Close() }()
+	if _, err := database.ExecContext(ctx, `DELETE FROM embeddings WHERE chunk_id IN (SELECT c.id FROM chunks c JOIN documents d ON d.id = c.document_id WHERE d.source_id = 'b')`); err != nil {
+		t.Fatalf("drop vectors of source b: %v", err)
+	}
+
+	_, err = Index(ctx, IndexRequest{Sources: both[:1], DBPath: dbPath, Provider: provider, Scoped: true})
+	if err == nil || !strings.Contains(err.Error(), "no vectors") {
+		t.Fatalf("scoped run with a bare source: err = %v, want a refusal", err)
 	}
 }
 

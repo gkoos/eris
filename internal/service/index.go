@@ -137,8 +137,14 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	}
 
 	if req.Rebuild {
-		// The WAL and shared-memory sidecars belong to the file being replaced.
-		for _, path := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		// The WAL and shared-memory sidecars belong to the file being replaced. A database
+		// reached through a symlink is replaced at its target, so the link keeps working
+		// and keeps sharing its lock.
+		target, err := db.ResolveDBPath(dbPath)
+		if err != nil {
+			return nil, fmt.Errorf("index rebuild failed to resolve db path: %w", err)
+		}
+		for _, path := range []string{target, target + "-wal", target + "-shm"} {
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 				return nil, fmt.Errorf("index rebuild failed to recreate db file: %w", err)
 			}
@@ -545,20 +551,16 @@ func checkScopedEmbeddingIdentity(ctx context.Context, database *sql.DB, sources
 			return fmt.Errorf("a scoped run would mix embedding identities: the index holds vectors from %q and this run uses %q; index every source or rebuild instead", name, embeddingName)
 		}
 	}
-	if len(manifest.Names) > 0 {
-		return nil
-	}
-
 	sourceIDs := make([]string, 0, len(sources))
 	for _, source := range sources {
 		sourceIDs = append(sourceIDs, source.ID)
 	}
-	others, err := db.CountDocumentsOutsideSources(ctx, database, sourceIDs)
+	others, err := db.CountChunksOutsideSourcesWithoutEmbedding(ctx, database, sourceIDs, embeddingName)
 	if err != nil {
 		return fmt.Errorf("index embedding identity check failed: %w", err)
 	}
 	if others > 0 {
-		return fmt.Errorf("a scoped run would embed only the sources it refreshes: the other %d documents in the index have no vectors; index every source or rebuild instead", others)
+		return fmt.Errorf("a scoped run would embed only the sources it refreshes: %d chunks of the other sources have no vectors from %q; index every source or rebuild instead", others, embeddingName)
 	}
 
 	return nil

@@ -128,6 +128,33 @@ func TestLocksFollowASymlinkToTheSameDatabase(t *testing.T) {
 	}
 }
 
+func TestResolveDBPathFollowsADanglingSymlinkToItsFutureTarget(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "data", "real.db")
+	alias := filepath.Join(dir, "alias.db")
+	if err := os.Symlink(target, alias); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+
+	before, err := ResolveDBPath(alias)
+	if err != nil {
+		t.Fatalf("resolve dangling link: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatalf("create target directory: %v", err)
+	}
+	if err := os.WriteFile(target, nil, 0o644); err != nil {
+		t.Fatalf("create target: %v", err)
+	}
+	after, err := ResolveDBPath(alias)
+	if err != nil {
+		t.Fatalf("resolve link: %v", err)
+	}
+	if before != after {
+		t.Fatalf("lock identity moved from %q to %q once the target existed", before, after)
+	}
+}
+
 func TestReleaseOnNilLockIsSafe(t *testing.T) {
 	var lock *Lock
 	if err := lock.Release(); err != nil {

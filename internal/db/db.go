@@ -1898,8 +1898,9 @@ func randomID(bytes int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// CountDocumentsOutsideSources counts the documents that belong to none of the listed sources.
-func CountDocumentsOutsideSources(ctx context.Context, database *sql.DB, sourceIDs []string) (int, error) {
+// CountChunksOutsideSourcesWithoutEmbedding counts the chunks of documents that belong to
+// none of the listed sources and have no vector for the named identity.
+func CountChunksOutsideSourcesWithoutEmbedding(ctx context.Context, database *sql.DB, sourceIDs []string, name string) (int, error) {
 	if database == nil {
 		return 0, fmt.Errorf("database is nil")
 	}
@@ -1907,14 +1908,18 @@ func CountDocumentsOutsideSources(ctx context.Context, database *sql.DB, sourceI
 		return 0, fmt.Errorf("no source ids given")
 	}
 
-	args := make([]any, 0, len(sourceIDs))
+	args := make([]any, 0, len(sourceIDs)+1)
+	args = append(args, name)
 	for _, id := range sourceIDs {
 		args = append(args, id)
 	}
 
+	const query = `SELECT COUNT(*) FROM chunks c JOIN documents d ON d.id = c.document_id
+WHERE NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.chunk_id = c.id AND e.name = ?)
+  AND d.source_id NOT IN (`
 	var count int
-	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM documents WHERE source_id NOT IN (`+questionMarks(len(args))+`)`, args...).Scan(&count); err != nil {
-		return 0, fmt.Errorf("count documents outside sources: %w", err)
+	if err := database.QueryRowContext(ctx, query+questionMarks(len(sourceIDs))+`)`, args...).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count chunks outside sources without embeddings: %w", err)
 	}
 
 	return count, nil

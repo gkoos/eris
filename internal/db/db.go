@@ -548,19 +548,16 @@ func Open(path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("create db parent directory: %w", err)
 	}
 
-	// Pragmas travel in the DSN because busy_timeout is per connection and the
-	// pool opens connections on demand. Transactions begin immediate, taking the write
-	// lock up front: a deferred one that reads before it writes cannot wait for another
-	// writer and fails at once with SQLITE_BUSY, whatever the busy timeout says.
-	dsn := fmt.Sprintf("%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(%d)&_txlock=immediate", filepath.ToSlash(absPath), busyTimeoutMillis)
+	// Pragmas travel in the DSN because they are per connection and the pool opens
+	// connections on demand: a PRAGMA run once would reach a single pooled connection and
+	// leave foreign keys off, and the cascading deletes with them, on the others. Transactions
+	// begin immediate, taking the write lock up front: a deferred one that reads before it
+	// writes cannot wait for another writer and fails at once with SQLITE_BUSY, whatever the
+	// busy timeout says.
+	dsn := fmt.Sprintf("%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(%d)&_pragma=foreign_keys(1)&_txlock=immediate", filepath.ToSlash(absPath), busyTimeoutMillis)
 	database, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite db: %w", err)
-	}
-
-	if _, err := database.Exec("PRAGMA foreign_keys = ON;"); err != nil {
-		_ = database.Close()
-		return nil, fmt.Errorf("enable foreign keys: %w", err)
 	}
 
 	if err := database.Ping(); err != nil {
@@ -696,7 +693,7 @@ func BeginRun(ctx context.Context, database *sql.DB, mode string) (*Run, error) 
 	return run, nil
 }
 
-func CompleteRun(ctx context.Context, database *sql.DB, runID string) error {
+func CompleteRun(ctx context.Context, database Executor, runID string) error {
 	if database == nil {
 		return fmt.Errorf("database is nil")
 	}
@@ -722,7 +719,7 @@ func CompleteRun(ctx context.Context, database *sql.DB, runID string) error {
 	return nil
 }
 
-func GetStats(ctx context.Context, database *sql.DB) (*Stats, error) {
+func GetStats(ctx context.Context, database Executor) (*Stats, error) {
 	if database == nil {
 		return nil, fmt.Errorf("database is nil")
 	}
@@ -761,7 +758,7 @@ func GetStats(ctx context.Context, database *sql.DB) (*Stats, error) {
 
 // SourceStats counts documents and chunks per source id. It is empty, not nil, for an
 // index without documents, so the JSON field is always an array.
-func SourceStats(ctx context.Context, database *sql.DB) ([]SourceStat, error) {
+func SourceStats(ctx context.Context, database Executor) ([]SourceStat, error) {
 	if database == nil {
 		return nil, fmt.Errorf("database is nil")
 	}
@@ -832,7 +829,7 @@ FROM documents`
 // one, and nil when no run did. The reported IndexedAt is when that run started, which
 // is what makes staleness comparable: a crawl completed after the index was written
 // means the corpus has moved on since.
-func LatestCorpusSnapshot(ctx context.Context, database *sql.DB) (*CorpusSnapshot, error) {
+func LatestCorpusSnapshot(ctx context.Context, database Executor) (*CorpusSnapshot, error) {
 	if database == nil {
 		return nil, fmt.Errorf("database is nil")
 	}
@@ -868,7 +865,7 @@ LIMIT 1`
 
 // EmbeddingManifest reports which embeddings are stored so callers can detect
 // that the configured provider no longer matches the index.
-func EmbeddingManifest(ctx context.Context, database *sql.DB) (*Manifest, error) {
+func EmbeddingManifest(ctx context.Context, database Executor) (*Manifest, error) {
 	if database == nil {
 		return nil, fmt.Errorf("database is nil")
 	}
@@ -919,7 +916,7 @@ ORDER BY name ASC, dimension ASC`)
 }
 
 // RecordEmbeddingRun stores which identity produced the vectors of a run.
-func RecordEmbeddingRun(ctx context.Context, database *sql.DB, runID string, name string, dimension int, capability string) error {
+func RecordEmbeddingRun(ctx context.Context, database Executor, runID string, name string, dimension int, capability string) error {
 	if database == nil {
 		return fmt.Errorf("database is nil")
 	}
@@ -944,7 +941,7 @@ ON CONFLICT(run_id) DO UPDATE SET name=excluded.name, dimension=excluded.dimensi
 }
 
 // countChunkEmbeddings counts stored vectors for one document under one identity.
-func countChunkEmbeddings(ctx context.Context, database *sql.DB, documentID string, name string) (int, error) {
+func countChunkEmbeddings(ctx context.Context, database Executor, documentID string, name string) (int, error) {
 	if strings.TrimSpace(name) == "" {
 		return 0, nil
 	}
@@ -1047,7 +1044,7 @@ ORDER BY c.document_id, c.chunk_index`
 
 // DeleteEmbeddingsNotNamed removes vectors belonging to another identity, so an
 // index only ever holds one vector space.
-func DeleteEmbeddingsNotNamed(ctx context.Context, database *sql.DB, name string) (int64, error) {
+func DeleteEmbeddingsNotNamed(ctx context.Context, database Executor, name string) (int64, error) {
 	if database == nil {
 		return 0, fmt.Errorf("database is nil")
 	}
@@ -1076,6 +1073,18 @@ type EmbeddingHeader struct {
 	Space bool
 }
 
+// DocumentPlan is what writing a document would do, decided without writing anything.
+type DocumentPlan struct {
+	// Status is "inserted", "updated", "metadata" or "skipped".
+	Status string
+}
+
+// Rewrites reports whether applying the plan replaces the document's chunks, so the
+// caller has to embed them.
+func (plan DocumentPlan) Rewrites() bool {
+	return plan.Status == "inserted" || plan.Status == "updated"
+}
+
 // UpsertDocumentWithChunks writes a document and its chunks, and reports whether
 // they were inserted, updated or skipped.
 //
@@ -1087,17 +1096,35 @@ type EmbeddingHeader struct {
 // header names the metadata fields the caller embeds as a context header. When one of
 // them moved, the document is rewritten so the caller re-embeds it; callers that embed
 // the raw chunk text pass nothing.
-func UpsertDocumentWithChunks(ctx context.Context, database *sql.DB, doc DocumentRecord, chunks []ChunkRecord, embeddingName string, header ...EmbeddingHeader) (string, int, error) {
+func UpsertDocumentWithChunks(ctx context.Context, database Executor, doc DocumentRecord, chunks []ChunkRecord, embeddingName string, header ...EmbeddingHeader) (string, int, error) {
+	plan, err := PlanDocument(ctx, database, doc, chunks, embeddingName, header...)
+	if err != nil {
+		return "", 0, err
+	}
+	if err := ApplyDocumentPlan(ctx, database, doc, chunks, plan); err != nil {
+		return "", 0, err
+	}
+	if plan.Rewrites() {
+		return plan.Status, len(chunks), nil
+	}
+
+	return plan.Status, 0, nil
+}
+
+// PlanDocument decides what UpsertDocumentWithChunks would do, reading the store and
+// writing nothing. A caller that must embed before it writes plans first, embeds the
+// documents that are rewritten, and then applies every plan in one transaction.
+func PlanDocument(ctx context.Context, database Executor, doc DocumentRecord, chunks []ChunkRecord, embeddingName string, header ...EmbeddingHeader) (DocumentPlan, error) {
 	if database == nil {
-		return "", 0, fmt.Errorf("database is nil")
+		return DocumentPlan{}, fmt.Errorf("database is nil")
 	}
 	doc.ID = strings.TrimSpace(doc.ID)
 	if doc.ID == "" {
-		return "", 0, fmt.Errorf("document id is empty")
+		return DocumentPlan{}, fmt.Errorf("document id is empty")
 	}
 	doc.PageID = strings.TrimSpace(doc.PageID)
 	if doc.PageID == "" {
-		return "", 0, fmt.Errorf("document page id is empty")
+		return DocumentPlan{}, fmt.Errorf("document page id is empty")
 	}
 
 	headerFields := EmbeddingHeader{}
@@ -1110,7 +1137,7 @@ func UpsertDocumentWithChunks(ctx context.Context, database *sql.DB, doc Documen
 		ctx, `SELECT content_hash, metadata_hash, title, space_key FROM documents WHERE id = ?`, doc.ID,
 	).Scan(&existingHash, &existingMetadataHash, &existingTitle, &existingSpace)
 	if err != nil && err != sql.ErrNoRows {
-		return "", 0, fmt.Errorf("query existing document: %w", err)
+		return DocumentPlan{}, fmt.Errorf("query existing document: %w", err)
 	}
 	isNew := err == sql.ErrNoRows
 
@@ -1121,7 +1148,7 @@ func UpsertDocumentWithChunks(ctx context.Context, database *sql.DB, doc Documen
 		if strings.TrimSpace(embeddingName) != "" {
 			stored, err := countChunkEmbeddings(ctx, database, doc.ID, embeddingName)
 			if err != nil {
-				return "", 0, err
+				return DocumentPlan{}, err
 			}
 			vectorsComplete = stored == len(chunks)
 		}
@@ -1133,29 +1160,52 @@ func UpsertDocumentWithChunks(ctx context.Context, database *sql.DB, doc Documen
 
 		switch {
 		case existingMetadataHash == doc.MetadataHash && vectorsComplete:
-			return "skipped", 0, nil
+			return DocumentPlan{Status: "skipped"}, nil
 		case vectorsComplete && !headerChanged:
 			// Only metadata changed: refresh it without touching chunks or vectors, so
 			// a re-crawled corpus costs no embedding calls for unchanged text.
-			if err := updateDocumentMetadata(ctx, database, doc); err != nil {
-				return "", 0, err
-			}
-			return "metadata", 0, nil
+			return DocumentPlan{Status: "metadata"}, nil
 		}
 		// Vectors are missing or the embedded header changed, so the document is
-		// rewritten below and the caller re-embeds it.
+		// rewritten and the caller re-embeds it.
 	}
 
 	if err := checkSections(doc.Sections, chunks); err != nil {
-		return "", 0, fmt.Errorf("document %s: %w", doc.ID, err)
+		return DocumentPlan{}, fmt.Errorf("document %s: %w", doc.ID, err)
 	}
 
-	tx, err := database.BeginTx(ctx, nil)
-	if err != nil {
-		return "", 0, fmt.Errorf("begin tx: %w", err)
+	if isNew {
+		return DocumentPlan{Status: "inserted"}, nil
 	}
-	defer func() { _ = tx.Rollback() }()
 
+	return DocumentPlan{Status: "updated"}, nil
+}
+
+// ApplyDocumentPlan writes what PlanDocument decided. Given a transaction it joins it, so
+// the caller commits the document together with its vectors and everything else.
+func ApplyDocumentPlan(ctx context.Context, database Executor, doc DocumentRecord, chunks []ChunkRecord, plan DocumentPlan) error {
+	if database == nil {
+		return fmt.Errorf("database is nil")
+	}
+	doc.ID = strings.TrimSpace(doc.ID)
+
+	switch plan.Status {
+	case "skipped":
+		return nil
+	case "metadata":
+		return withTransaction(ctx, database, func(tx *sql.Tx) error {
+			return updateDocumentMetadata(ctx, tx, doc)
+		})
+	case "inserted", "updated":
+		return withTransaction(ctx, database, func(tx *sql.Tx) error {
+			return rewriteDocument(ctx, tx, doc, chunks, plan.Status == "inserted")
+		})
+	default:
+		return fmt.Errorf("document %s: unknown plan status %q", doc.ID, plan.Status)
+	}
+}
+
+func rewriteDocument(ctx context.Context, tx *sql.Tx, doc DocumentRecord, chunks []ChunkRecord, isNew bool) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if isNew {
 		values := doc.documentValues()
@@ -1164,31 +1214,31 @@ func UpsertDocumentWithChunks(ctx context.Context, database *sql.DB, doc Documen
 		args := append([]any{doc.ID}, values...)
 		args = append(args, doc.ContentHash, doc.MetadataHash, doc.Content, now)
 		if _, err := tx.ExecContext(ctx, insert, args...); err != nil {
-			return "", 0, fmt.Errorf("insert document: %w", err)
+			return fmt.Errorf("insert document: %w", err)
 		}
 	} else {
 		update := `UPDATE documents SET ` + assignments(documentColumns) + `, content_hash = ?, metadata_hash = ?, content = ?, updated_at = ? WHERE id = ?`
 		args := doc.documentValues()
 		args = append(args, doc.ContentHash, doc.MetadataHash, doc.Content, now, doc.ID)
 		if _, err := tx.ExecContext(ctx, update, args...); err != nil {
-			return "", 0, fmt.Errorf("update document: %w", err)
+			return fmt.Errorf("update document: %w", err)
 		}
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM chunks_fts WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id = ?)`, doc.ID); err != nil {
-		return "", 0, fmt.Errorf("delete existing fts rows: %w", err)
+		return fmt.Errorf("delete existing fts rows: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM chunks WHERE document_id = ?`, doc.ID); err != nil {
-		return "", 0, fmt.Errorf("delete existing chunks: %w", err)
+		return fmt.Errorf("delete existing chunks: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sections WHERE document_id = ?`, doc.ID); err != nil {
-		return "", 0, fmt.Errorf("delete existing sections: %w", err)
+		return fmt.Errorf("delete existing sections: %w", err)
 	}
 
 	const sectionIns = `INSERT INTO sections(document_id, section_index, breadcrumb, text) VALUES(?, ?, ?, ?)`
 	for _, section := range doc.Sections {
 		if _, err := tx.ExecContext(ctx, sectionIns, doc.ID, section.Index, section.Breadcrumb, section.Text); err != nil {
-			return "", 0, fmt.Errorf("insert section %d: %w", section.Index, err)
+			return fmt.Errorf("insert section %d: %w", section.Index, err)
 		}
 	}
 
@@ -1196,33 +1246,20 @@ func UpsertDocumentWithChunks(ctx context.Context, database *sql.DB, doc Documen
 	const ftsIns = `INSERT INTO chunks_fts(chunk_id, text, title, section) VALUES(?, ?, ?, ?)`
 	for _, ch := range chunks {
 		if _, err := tx.ExecContext(ctx, chunkIns, ch.ID, doc.ID, ch.ChunkIndex, ch.Text, ch.ChunkHash, ch.Section, ch.SectionIndex, now); err != nil {
-			return "", 0, fmt.Errorf("insert chunk %s: %w", ch.ID, err)
+			return fmt.Errorf("insert chunk %s: %w", ch.ID, err)
 		}
 		if _, err := tx.ExecContext(ctx, ftsIns, ch.ID, ch.Text, doc.Title, ch.Section); err != nil {
-			return "", 0, fmt.Errorf("insert fts chunk %s: %w", ch.ID, err)
+			return fmt.Errorf("insert fts chunk %s: %w", ch.ID, err)
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
-		return "", 0, fmt.Errorf("commit tx: %w", err)
-	}
-
-	if isNew {
-		return "inserted", len(chunks), nil
-	}
-	return "updated", len(chunks), nil
+	return nil
 }
 
 // updateDocumentMetadata refreshes the crawler metadata of a document whose text is
 // unchanged. Chunks and vectors are left alone; only the document row and the title
 // copy in the full-text index are rewritten.
-func updateDocumentMetadata(ctx context.Context, database *sql.DB, doc DocumentRecord) error {
-	tx, err := database.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
+func updateDocumentMetadata(ctx context.Context, tx *sql.Tx, doc DocumentRecord) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	query := `UPDATE documents SET ` + assignments(documentColumns) + `, metadata_hash = ?, updated_at = ? WHERE id = ?`
 	args := doc.documentValues()
@@ -1238,16 +1275,12 @@ func updateDocumentMetadata(ctx context.Context, database *sql.DB, doc DocumentR
 		return fmt.Errorf("update indexed title: %w", err)
 	}
 
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit tx: %w", err)
-	}
-
 	return nil
 }
 
 // RecordCorpusSnapshot stores the crawl a run indexed, so a later report can show
 // how stale the index is.
-func RecordCorpusSnapshot(ctx context.Context, database *sql.DB, runID string, snapshot CorpusSnapshot) error {
+func RecordCorpusSnapshot(ctx context.Context, database Executor, runID string, snapshot CorpusSnapshot) error {
 	if database == nil {
 		return fmt.Errorf("database is nil")
 	}
@@ -1290,7 +1323,7 @@ func questionMarks(n int) string {
 	return strings.Join(marks, ", ")
 }
 
-func UpsertEmbeddings(ctx context.Context, database *sql.DB, records []EmbeddingRecord) (int, error) {
+func UpsertEmbeddings(ctx context.Context, database Executor, records []EmbeddingRecord) (int, error) {
 	if database == nil {
 		return 0, fmt.Errorf("database is nil")
 	}
@@ -1298,12 +1331,20 @@ func UpsertEmbeddings(ctx context.Context, database *sql.DB, records []Embedding
 		return 0, nil
 	}
 
-	tx, err := database.BeginTx(ctx, nil)
+	written := 0
+	err := withTransaction(ctx, database, func(tx *sql.Tx) error {
+		var err error
+		written, err = upsertEmbeddingsInTx(ctx, tx, records)
+		return err
+	})
 	if err != nil {
-		return 0, fmt.Errorf("begin embedding tx: %w", err)
+		return 0, err
 	}
-	defer func() { _ = tx.Rollback() }()
 
+	return written, nil
+}
+
+func upsertEmbeddingsInTx(ctx context.Context, tx *sql.Tx, records []EmbeddingRecord) (int, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	const q = `INSERT INTO embeddings(chunk_id, name, dimension, vector, updated_at)
 	VALUES(?, ?, ?, ?, ?)
@@ -1330,10 +1371,6 @@ func UpsertEmbeddings(ctx context.Context, database *sql.DB, records []Embedding
 		written++
 	}
 
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit embedding tx: %w", err)
-	}
-
 	return written, nil
 }
 
@@ -1341,7 +1378,7 @@ func UpsertEmbeddings(ctx context.Context, database *sql.DB, records []Embedding
 // vectors and full-text rows. The full-text table is not covered by the foreign keys, so
 // its rows are deleted explicitly; left behind, they would duplicate a chunk's lexical hit
 // once a document with the same chunk ids is indexed again.
-func DeleteDocumentsNotIn(ctx context.Context, database *sql.DB, keepIDs []string) (int64, error) {
+func DeleteDocumentsNotIn(ctx context.Context, database Executor, keepIDs []string) (int64, error) {
 	if database == nil {
 		return 0, fmt.Errorf("database is nil")
 	}
@@ -1371,7 +1408,7 @@ func DeleteDocumentsNotIn(ctx context.Context, database *sql.DB, keepIDs []strin
 // keepIDs, with their chunks, vectors and full-text rows. Documents of any other source are
 // never touched. An empty keepIDs clears the listed sources, which is how a source whose
 // scan found nothing left ends up empty while the others stay intact.
-func DeleteSourceDocumentsNotIn(ctx context.Context, database *sql.DB, sourceIDs []string, keepIDs []string) (int64, error) {
+func DeleteSourceDocumentsNotIn(ctx context.Context, database Executor, sourceIDs []string, keepIDs []string) (int64, error) {
 	if database == nil {
 		return 0, fmt.Errorf("database is nil")
 	}
@@ -1470,23 +1507,15 @@ func RemoveSourceDocuments(ctx context.Context, database *sql.DB, sourceID strin
 // deleteDocumentsWhere deletes the documents a predicate selects, together with their
 // full-text rows, in one transaction so an interruption cannot leave one without the
 // other. The predicate is written against the documents table.
-func deleteDocumentsWhere(ctx context.Context, database *sql.DB, predicate string, args ...any) (int64, error) {
-	tx, err := database.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("begin delete tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
+func deleteDocumentsWhere(ctx context.Context, database Executor, predicate string, args ...any) (int64, error) {
+	var rows int64
+	err := withTransaction(ctx, database, func(tx *sql.Tx) error {
+		var err error
+		rows, err = deleteDocumentsInTx(ctx, tx, predicate, args...)
+		return err
+	})
 
-	rows, err := deleteDocumentsInTx(ctx, tx, predicate, args...)
-	if err != nil {
-		return 0, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit delete tx: %w", err)
-	}
-
-	return rows, nil
+	return rows, err
 }
 
 // deleteDocumentsInTx deletes the documents a predicate selects and their full-text rows,
@@ -1574,7 +1603,7 @@ func sourceCounts(ctx context.Context, q queryer) (map[string]int, error) {
 
 	return counts, nil
 }
-func SearchLexical(ctx context.Context, database *sql.DB, queryText string, filters SearchFilters) ([]Candidate, error) {
+func SearchLexical(ctx context.Context, database Executor, queryText string, filters SearchFilters) ([]Candidate, error) {
 	if database == nil {
 		return nil, fmt.Errorf("database is nil")
 	}
@@ -1637,7 +1666,7 @@ LIMIT ?`, candidateColumns, ftsBM25Weights, strings.Join(where, " AND "), ftsBM2
 // candidate projection is what dominated the query (see docs/performance.md). The
 // retained chunkK chunks are then hydrated in one follow-up query, which keeps the
 // returned Candidate values identical to the lexical channel's.
-func SearchVector(ctx context.Context, database *sql.DB, queryVector []float32, filters SearchFilters) ([]Candidate, error) {
+func SearchVector(ctx context.Context, database Executor, queryVector []float32, filters SearchFilters) ([]Candidate, error) {
 	if database == nil {
 		return nil, fmt.Errorf("database is nil")
 	}
@@ -1740,7 +1769,7 @@ const hydrationBatchSize = 500
 // hydrateCandidates loads the full candidate projection for the given chunk ids, so
 // the scan can stay limited to ids and vectors. Ids that no longer exist are simply
 // absent from the result.
-func hydrateCandidates(ctx context.Context, database *sql.DB, chunkIDs []string) (map[string]Candidate, error) {
+func hydrateCandidates(ctx context.Context, database Executor, chunkIDs []string) (map[string]Candidate, error) {
 	hydrated := make(map[string]Candidate, len(chunkIDs))
 
 	for start := 0; start < len(chunkIDs); start += hydrationBatchSize {
@@ -1780,7 +1809,7 @@ WHERE c.id IN (%s)`, candidateColumns, questionMarks(len(batch)))
 	return hydrated, nil
 }
 
-func FetchChunkWindow(ctx context.Context, database *sql.DB, documentID string, centerIndex int, expand int) ([]ChunkWindowItem, error) {
+func FetchChunkWindow(ctx context.Context, database Executor, documentID string, centerIndex int, expand int) ([]ChunkWindowItem, error) {
 	if database == nil {
 		return nil, fmt.Errorf("database is nil")
 	}

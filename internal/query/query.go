@@ -166,11 +166,40 @@ func RunWithFacets(ctx context.Context, database *sql.DB, provider embedding.Pro
 	}
 	req.Filters.Candidate = req.CandidateK
 
+	// The query vector is computed before the snapshot opens, so the snapshot is never held
+	// open across a network call.
+	var queryVector []float32
+	if req.Mode == "vector" || req.Mode == "hybrid" {
+		vecs, err := provider.Embed(ctx, embedding.KindQuery, []string{req.Text})
+		if err != nil {
+			return Response{}, fmt.Errorf("query embedding: %w", err)
+		}
+		if len(vecs) > 0 {
+			queryVector = vecs[0]
+		}
+	}
+
+	var response Response
+	err = db.InReadSnapshot(ctx, database, func(ex db.Executor) error {
+		var err error
+		response, err = searchSnapshot(ctx, ex, provider, req, queryVector)
+		return err
+	})
+	if err != nil {
+		return Response{}, err
+	}
+
+	return response, nil
+}
+
+// searchSnapshot runs candidate selection, fusion, facets and expansion against one
+// consistent view of the index, so a concurrent publish cannot mix two states in a result.
+func searchSnapshot(ctx context.Context, ex db.Executor, provider embedding.Provider, req Request, queryVector []float32) (Response, error) {
 	// Guard the vector channel before using it: comparing a query vector against
 	// vectors from another identity scores zero everywhere and would silently
 	// return "no results" instead of reporting the mismatch.
 	if req.Mode == "vector" || req.Mode == "hybrid" {
-		manifest, err := db.EmbeddingManifest(ctx, database)
+		manifest, err := db.EmbeddingManifest(ctx, ex)
 		if err != nil {
 			return Response{}, fmt.Errorf("query embedding manifest: %w", err)
 		}
@@ -185,22 +214,17 @@ func RunWithFacets(ctx context.Context, database *sql.DB, provider embedding.Pro
 
 	if req.Mode == "lexical" || req.Mode == "hybrid" {
 		var err error
-		lexical, err = db.SearchLexical(ctx, database, req.Text, req.Filters)
+		lexical, err = db.SearchLexical(ctx, ex, req.Text, req.Filters)
 		if err != nil {
 			return Response{}, fmt.Errorf("lexical search: %w", err)
 		}
 	}
 
-	if req.Mode == "vector" || req.Mode == "hybrid" {
-		vecs, err := provider.Embed(ctx, embedding.KindQuery, []string{req.Text})
+	if queryVector != nil {
+		var err error
+		vector, err = db.SearchVector(ctx, ex, queryVector, req.Filters)
 		if err != nil {
-			return Response{}, fmt.Errorf("query embedding: %w", err)
-		}
-		if len(vecs) > 0 {
-			vector, err = db.SearchVector(ctx, database, vecs[0], req.Filters)
-			if err != nil {
-				return Response{}, fmt.Errorf("vector search: %w", err)
-			}
+			return Response{}, fmt.Errorf("vector search: %w", err)
 		}
 	}
 
@@ -228,7 +252,7 @@ func RunWithFacets(ctx context.Context, database *sql.DB, provider embedding.Pro
 
 	results := append([]Result(nil), allResults[start:end]...)
 	if req.Expand > 0 {
-		if err := applyExpansion(ctx, database, results, req.Expand); err != nil {
+		if err := applyExpansion(ctx, ex, results, req.Expand); err != nil {
 			return Response{}, fmt.Errorf("apply expansion: %w", err)
 		}
 	}
@@ -289,7 +313,7 @@ func capPerDocument(results []Result, maxPerPage int) []Result {
 	return kept
 }
 
-func applyExpansion(ctx context.Context, database *sql.DB, results []Result, expand int) error {
+func applyExpansion(ctx context.Context, database db.Executor, results []Result, expand int) error {
 	for i := range results {
 		window, err := db.FetchChunkWindow(ctx, database, results[i].DocumentID, results[i].ChunkIndex, expand)
 		if err != nil {

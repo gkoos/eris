@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +157,27 @@ func TestLoadFilesSkipsDocumentsThatCannotBeExtracted(t *testing.T) {
 	want := map[string]int{"corrupt": 1, "encrypted": 1, "no text": 1}
 	if corpus.Skipped != 3 || fmt.Sprint(corpus.SkipReasons) != fmt.Sprint(want) {
 		t.Fatalf("skipped = %d, reasons = %v, want 3 and %v", corpus.Skipped, corpus.SkipReasons, want)
+	}
+}
+
+func TestLoadFilesListsFailedItemsAsRetainedAndExcludedOnesNot(t *testing.T) {
+	registerStub(t, 1<<20)
+	root := t.TempDir()
+	writeSourceFile(t, root, "good.stub", "Page 1|words")
+	writeSourceFile(t, root, "panics.stub", "PANIC")
+	writeSourceFile(t, root, "locked.stub", "ENCRYPTED")
+	writeSourceFile(t, root, "blank.stub", "EMPTY")
+	writeSourceFile(t, root, "slow.md", "# fine")
+
+	corpus, err := loadStubSource(t, root, LoadOptions{})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := []string{"docs/locked.stub", "docs/panics.stub"}
+	got := append([]string(nil), corpus.Retained...)
+	sort.Strings(got)
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("retained = %v, want %v: failed items are kept, an empty document is not", got, want)
 	}
 }
 

@@ -1,0 +1,157 @@
+package service
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/gkoos/eris/internal/db"
+	"github.com/gkoos/eris/internal/embedding"
+	"github.com/gkoos/eris/internal/embedding/embeddingtest"
+	"github.com/gkoos/eris/internal/indexer"
+)
+
+func scopedFixture(t *testing.T) (a string, b string, dbPath string, both []indexer.Source, words []string) {
+	t.Helper()
+	a = writeTwoSectionFolder(t, "apricot alpha", "avocado anchor")
+	b = writeTwoSectionFolder(t, "blueberry beta", "banana bridge")
+	dbPath = filepath.Join(t.TempDir(), "index.db")
+	both = []indexer.Source{{ID: "a", Folder: a}, {ID: "b", Folder: b}}
+	words = []string{"apricot", "cherry", "blueberry"}
+	if _, err := Index(context.Background(), IndexRequest{Sources: both, DBPath: dbPath}); err != nil {
+		t.Fatalf("seed index: %v", err)
+	}
+	return a, b, dbPath, both, words
+}
+
+func TestScopedRefreshOfOneSourceLeavesTheOtherUntouched(t *testing.T) {
+	_, _, dbPath, both, words := scopedFixture(t)
+	beforeA := snapshotSource(t, dbPath, "a", words...)
+	beforeB := snapshotSource(t, dbPath, "b", words...)
+
+	resp, err := Index(context.Background(), IndexRequest{Sources: both[:1], DBPath: dbPath, Scoped: true})
+	if err != nil {
+		t.Fatalf("scoped index: %v", err)
+	}
+	if !resp.Scoped || resp.Deleted != 0 || resp.Skipped != 1 {
+		t.Fatalf("scoped = %v, deleted = %d, skipped = %d, want true, 0 and 1", resp.Scoped, resp.Deleted, resp.Skipped)
+	}
+	requireSnapshotsEqual(t, "source a", beforeA, snapshotSource(t, dbPath, "a", words...))
+	requireSnapshotsEqual(t, "source b", beforeB, snapshotSource(t, dbPath, "b", words...))
+}
+
+func TestScopedRefreshUpdatesOnlyTheChangedSource(t *testing.T) {
+	a, _, dbPath, both, words := scopedFixture(t)
+	beforeA := snapshotSource(t, dbPath, "a", words...)
+	beforeB := snapshotSource(t, dbPath, "b", words...)
+
+	metadata := `{"pages": {"1": {"local_path": "a.md", "title": "Page", "space_key": "ENG", "last_modified_at": "2026-02-01T12:00:00Z", "source_url": "https://example.test/1"}}}`
+	if err := os.WriteFile(filepath.Join(a, "metadata.json"), []byte(metadata), 0644); err != nil {
+		t.Fatalf("rewrite metadata: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(a, "a.md"), []byte("# One\n\ncherry gamma\n\n# Two\n\navocado anchor\n"), 0644); err != nil {
+		t.Fatalf("rewrite markdown: %v", err)
+	}
+
+	resp, err := Index(context.Background(), IndexRequest{Sources: both[:1], DBPath: dbPath, Scoped: true})
+	if err != nil {
+		t.Fatalf("scoped index: %v", err)
+	}
+	if resp.Updated != 1 {
+		t.Fatalf("updated = %d, want 1", resp.Updated)
+	}
+	afterA := snapshotSource(t, dbPath, "a", words...)
+	if reflect.DeepEqual(beforeA, afterA) || !reflect.DeepEqual(afterA.Hits, []string{"cherry>a/1"}) {
+		t.Fatalf("source a must reflect its new text, hits = %v", afterA.Hits)
+	}
+	requireSnapshotsEqual(t, "source b", beforeB, snapshotSource(t, dbPath, "b", words...))
+}
+
+func TestScopedRefreshOfAnEmptyExportIsRefusedAndChangesNothing(t *testing.T) {
+	a, _, dbPath, both, words := scopedFixture(t)
+	beforeA := snapshotSource(t, dbPath, "a", words...)
+	beforeB := snapshotSource(t, dbPath, "b", words...)
+
+	if err := os.WriteFile(filepath.Join(a, "metadata.json"), []byte(`{"pages": {}}`), 0644); err != nil {
+		t.Fatalf("empty metadata: %v", err)
+	}
+
+	if _, err := Index(context.Background(), IndexRequest{Sources: both[:1], DBPath: dbPath, Scoped: true}); err == nil {
+		t.Fatal("expected an empty export to be refused")
+	}
+	requireSnapshotsEqual(t, "source a", beforeA, snapshotSource(t, dbPath, "a", words...))
+	requireSnapshotsEqual(t, "source b", beforeB, snapshotSource(t, dbPath, "b", words...))
+}
+
+func TestScopedDeleteWithNothingToKeepClearsOnlyTheListedSource(t *testing.T) {
+	_, _, dbPath, _, words := scopedFixture(t)
+	beforeB := snapshotSource(t, dbPath, "b", words...)
+
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	deleted, err := db.DeleteSourceDocumentsNotIn(context.Background(), database, []string{"a"}, nil)
+	_ = database.Close()
+	if err != nil {
+		t.Fatalf("scoped delete: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted = %d, want 1", deleted)
+	}
+	requireSourceEmpty(t, snapshotSource(t, dbPath, "a", words...), "a")
+	requireSnapshotsEqual(t, "source b", beforeB, snapshotSource(t, dbPath, "b", words...))
+}
+
+func TestScopedDeleteRefusesToRunWithoutASource(t *testing.T) {
+	_, _, dbPath, _, _ := scopedFixture(t)
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = database.Close() }()
+	if _, err := db.DeleteSourceDocumentsNotIn(context.Background(), database, nil, nil); err == nil {
+		t.Fatal("expected an error instead of deleting the whole index")
+	}
+}
+
+func TestDefaultIndexIsStillFullReplacement(t *testing.T) {
+	_, _, dbPath, both, words := scopedFixture(t)
+
+	resp, err := Index(context.Background(), IndexRequest{Sources: both[:1], DBPath: dbPath})
+	if err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	if resp.Scoped || resp.Deleted != 1 {
+		t.Fatalf("scoped = %v, deleted = %d, want false and 1", resp.Scoped, resp.Deleted)
+	}
+	requireSourceEmpty(t, snapshotSource(t, dbPath, "b", words...), "b")
+}
+
+func TestScopedWithRebuildIsRejected(t *testing.T) {
+	_, _, dbPath, both, words := scopedFixture(t)
+	beforeB := snapshotSource(t, dbPath, "b", words...)
+
+	if _, err := Index(context.Background(), IndexRequest{Sources: both[:1], DBPath: dbPath, Scoped: true, Rebuild: true}); err == nil {
+		t.Fatal("expected scoped plus rebuild to be rejected")
+	}
+	requireSnapshotsEqual(t, "source b", beforeB, snapshotSource(t, dbPath, "b", words...))
+}
+
+func TestScopedRunWithAnotherEmbeddingIdentityIsRejectedAndChangesNothing(t *testing.T) {
+	_, _, dbPath, both, words := scopedFixture(t)
+	if _, err := Index(context.Background(), IndexRequest{Sources: both, DBPath: dbPath, Provider: embeddingtest.New(8)}); err != nil {
+		t.Fatalf("embedded index: %v", err)
+	}
+	beforeA := snapshotSource(t, dbPath, "a", words...)
+	beforeB := snapshotSource(t, dbPath, "b", words...)
+
+	other := embeddingtest.NewWithCaps("stub:other", 8, embedding.Caps{Semantic: true})
+	if _, err := Index(context.Background(), IndexRequest{Sources: both[:1], DBPath: dbPath, Provider: other, Scoped: true}); err == nil {
+		t.Fatal("expected a different embedding identity to be rejected")
+	}
+	requireSnapshotsEqual(t, "source a", beforeA, snapshotSource(t, dbPath, "a", words...))
+	requireSnapshotsEqual(t, "source b", beforeB, snapshotSource(t, dbPath, "b", words...))
+}

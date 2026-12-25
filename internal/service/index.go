@@ -18,6 +18,13 @@ type IndexRequest struct {
 	Sources []indexer.Source
 	DBPath  string
 	Rebuild bool
+	// Scoped limits what the run may delete to the documents of the listed sources. Without
+	// it the run is a full replacement: the index ends up holding exactly the listed sources
+	// and everything else is removed. A scoped run refreshes those sources, deletes what
+	// they no longer contain, and leaves every other source alone. It cannot be combined
+	// with Rebuild, and it is refused when it would change the index's embedding identity,
+	// because the vectors of the other sources would then no longer match.
+	Scoped bool
 	// Progress, when set, is called synchronously as the run advances. It must not
 	// block for long, because indexing waits for it.
 	Progress func(ProgressEvent)
@@ -43,12 +50,16 @@ type SourceResult struct {
 	SkipReasons map[string]int
 	// PartialDocuments lists documents that were indexed with part of their content missing.
 	PartialDocuments []indexer.PartialDocument
+	// UnreadableFiles counts files that could not be read as a whole item. Whatever the\n\t// index already holds for them is kept instead of being deleted.
+	UnreadableFiles int
 }
 
 type IndexResponse struct {
-	Status              string
-	Incremental         bool
-	Rebuild             bool
+	Status      string
+	Incremental bool
+	Rebuild     bool
+	// Scoped reports that the run could only delete documents of the sources it listed.
+	Scoped              bool
 	DBPath              string
 	EmbeddingName       string
 	EmbeddingSource     string
@@ -84,6 +95,9 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	dbPath := strings.TrimSpace(req.DBPath)
 	if dbPath == "" {
 		return nil, fmt.Errorf("index requires a non-empty --db path")
+	}
+	if req.Scoped && req.Rebuild {
+		return nil, fmt.Errorf("a scoped run cannot rebuild: a rebuild recreates the whole index")
 	}
 
 	sourceResults := make([]SourceResult, 0, len(sources))
@@ -153,6 +167,18 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		embeddingName = embProvider.Name()
 	}
 
+	if req.Scoped && embeddingName != "" {
+		manifest, err := db.EmbeddingManifest(ctx, database)
+		if err != nil {
+			return nil, fmt.Errorf("index embedding identity check failed: %w", err)
+		}
+		for _, name := range manifest.Names {
+			if name != embeddingName {
+				return nil, fmt.Errorf("a scoped run would mix embedding identities: the index holds vectors from %q and this run uses %q; index every source or rebuild instead", name, embeddingName)
+			}
+		}
+	}
+
 	// The header puts page metadata into the embedding input, so the store has to know
 	// which fields invalidate vectors when they move without the chunk text.
 	headerFields := db.EmbeddingHeader{
@@ -166,6 +192,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	}}
 
 	var documents []indexer.DocumentInput
+	var retainedIDs []string
 	crawls := make([]indexer.CrawlInfo, 0, len(sources))
 	var totalPages, totalChecked int
 	for i, source := range sources {
@@ -187,6 +214,8 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		sourceResults[i].SkippedFiles = corpus.Skipped
 		sourceResults[i].SkipReasons = corpus.SkipReasons
 		sourceResults[i].PartialDocuments = corpus.Partial
+		sourceResults[i].UnreadableFiles = len(corpus.Retained)
+		retainedIDs = append(retainedIDs, corpus.Retained...)
 		totalPages += len(corpus.Documents)
 		totalChecked += sourceResults[i].CheckedFiles
 	}
@@ -201,7 +230,8 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		}
 	}
 	emit(ProgressEvent{Event: "start", Total: len(documents)})
-	keepIDs := make([]string, 0, len(documents))
+	keepIDs := make([]string, 0, len(documents)+len(retainedIDs))
+	keepIDs = append(keepIDs, retainedIDs...)
 	for i, doc := range documents {
 		keepIDs = append(keepIDs, doc.ID)
 		if doc.Unchanged {
@@ -306,21 +336,32 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		emit(ProgressEvent{Event: "document", SourceID: doc.SourceID, DocumentID: doc.ID, Status: status, Done: i + 1, Total: len(documents)})
 	}
 
-	deleted, err := db.DeleteDocumentsNotIn(ctx, database, keepIDs)
+	var deleted int64
+	if req.Scoped {
+		sourceIDs := make([]string, 0, len(sources))
+		for _, source := range sources {
+			sourceIDs = append(sourceIDs, source.ID)
+		}
+		deleted, err = db.DeleteSourceDocumentsNotIn(ctx, database, sourceIDs, keepIDs)
+	} else {
+		deleted, err = db.DeleteDocumentsNotIn(ctx, database, keepIDs)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("index stale cleanup failed: %w", err)
 	}
 
 	// Keep a single vector space per index, and record which identity produced it
-	// so query time can detect a mismatch instead of scoring zeros.
+	// so query time can detect a mismatch instead of scoring zeros. A scoped run has
+	// already refused a different identity, so it has nothing to prune.
 	pruned := 0
 	if embProvider.Caps().Enabled() {
-		removed, err := db.DeleteEmbeddingsNotNamed(ctx, database, embProvider.Name())
-		if err != nil {
-			return nil, fmt.Errorf("index stale embedding cleanup failed: %w", err)
+		if !req.Scoped {
+			removed, err := db.DeleteEmbeddingsNotNamed(ctx, database, embProvider.Name())
+			if err != nil {
+				return nil, fmt.Errorf("index stale embedding cleanup failed: %w", err)
+			}
+			pruned = int(removed)
 		}
-		pruned = int(removed)
-
 		if err := db.RecordEmbeddingRun(ctx, database, run.ID, embProvider.Name(), embProvider.Dimension(), embProvider.Caps().Capability()); err != nil {
 			return nil, fmt.Errorf("index embedding run recording failed: %w", err)
 		}
@@ -366,6 +407,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		Status:              "phase4-ready",
 		Incremental:         !req.Rebuild,
 		Rebuild:             req.Rebuild,
+		Scoped:              req.Scoped,
 		DBPath:              dbPath,
 		EmbeddingName:       embProvider.Name(),
 		EmbeddingSource:     embSource,

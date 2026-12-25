@@ -100,6 +100,7 @@ func (a *App) runIndex(args []string) int {
 	dbPathFlag := fs.String("db", "", "Path to the SQLite database file (defaults to the input folder)")
 	configPath := registerConfigFlag(fs)
 	rebuild := fs.Bool("rebuild", false, "Recreate the database file before indexing")
+	scoped := fs.Bool("scoped", false, "Refresh only the listed sources and leave every other source in the index untouched; without it the listed sources replace the whole index")
 	jsonOutput := fs.Bool("json", false, "Emit machine-readable JSON output")
 	failIfStale := fs.Bool("fail-if-stale", false, "Exit non-zero when the crawl completed after this run started")
 	progress := fs.Bool("progress", false, "Write one JSON progress event per line to stderr while indexing")
@@ -144,8 +145,8 @@ func (a *App) runIndex(args []string) int {
 			fmt.Fprintln(os.Stderr, "index: --remove-source needs a source id")
 			return exitCodeInvalidUsage
 		}
-		if len(folders) > 0 || len(sourceSpecs) > 0 || *rebuild {
-			fmt.Fprintln(os.Stderr, "index: --remove-source cannot be combined with a folder, --source or --rebuild")
+		if len(folders) > 0 || len(sourceSpecs) > 0 || *rebuild || *scoped {
+			fmt.Fprintln(os.Stderr, "index: --remove-source cannot be combined with a folder, --source, --rebuild or --scoped")
 			return exitCodeInvalidUsage
 		}
 		return a.runRemoveSource(*removeSource, *dbPathFlag, cfg.File.DBPath(), *jsonOutput)
@@ -158,6 +159,10 @@ func (a *App) runIndex(args []string) int {
 	}
 	options.Skip = options.Skip || *skipEmbeddings
 
+	if *scoped && *rebuild {
+		fmt.Fprintln(os.Stderr, "index: --scoped cannot be combined with --rebuild")
+		return exitCodeInvalidUsage
+	}
 	sources, err := resolveIndexSources(folders, sourceSpecs, cfg.File.Sources)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "index: %v\n", err)
@@ -176,6 +181,7 @@ func (a *App) runIndex(args []string) int {
 		Progress:  progressWriter(*progress),
 		DBPath:    dbPath,
 		Rebuild:   *rebuild,
+		Scoped:    *scoped,
 		Embedding: options,
 	})
 	if err != nil {
@@ -213,6 +219,9 @@ func (a *App) runIndex(args []string) int {
 			"runId":       indexResp.RunID,
 			"dbStats":     indexResp.DBStats,
 		}
+		if indexResp.Scoped {
+			payload["scoped"] = true
+		}
 		b, _ := json.MarshalIndent(payload, "", "  ")
 		fmt.Println(string(b))
 	} else {
@@ -225,6 +234,9 @@ func (a *App) runIndex(args []string) int {
 		for _, source := range indexResp.Sources {
 			if source.SkippedFiles > 0 {
 				fmt.Printf("  source %s: %d files skipped (%s)\n", source.ID, source.SkippedFiles, skipReasonText(source.SkipReasons))
+			}
+			if source.UnreadableFiles > 0 {
+				fmt.Printf("  source %s: %d files could not be read; any earlier version in the index was kept\n", source.ID, source.UnreadableFiles)
 			}
 			for _, partial := range source.PartialDocuments {
 				if partial.Total > 0 {
@@ -1094,6 +1106,9 @@ func sourceResultsJSON(results []service.SourceResult) []map[string]any {
 		}
 		if result.SkippedFiles > 0 {
 			entry["skippedFiles"] = result.SkippedFiles
+		}
+		if result.UnreadableFiles > 0 {
+			entry["unreadableFiles"] = result.UnreadableFiles
 		}
 		if len(result.SkipReasons) > 0 {
 			entry["skipReasons"] = result.SkipReasons

@@ -87,7 +87,7 @@ eris stats --db ./output/eris.db --json
 ### CLI Usage
 
 ```text
-eris index [folder] [--db path] [--config file] [--rebuild] [--json] [--skip-embeddings]
+eris index [folder] [--db path] [--config file] [--rebuild] [--scoped] [--json] [--skip-embeddings]
   [--fail-if-stale] [--source id=folder ...] [--progress]
 eris query --q text
   [--db path] [--config file]
@@ -356,6 +356,7 @@ or list them under `sources:` in the configuration file (see `config.example.yam
 - Document ids are prefixed with the source id (`engineering/<host>/<page id>`), so two sources can hold pages with the same key without colliding. The page's own key stays in `pageId`.
 - Several sources have no single folder to hold the database, so `--db` or `db.path` is required. With one source the default database stays inside its folder.
 - A source dropped from the list has its documents removed on the next run, and other sources are untouched.
+- `index --scoped` turns a run into a refresh of only the listed sources: it updates them and deletes what they no longer contain, and it never touches the documents of any other source in the index. Without it the listed sources replace the whole index, which is what removes a dropped source. `--scoped` cannot be combined with `--rebuild` or `--remove-source`, and it is refused when the run's embedding identity differs from the vectors the index already holds, because the other sources would then be left with vectors of another identity; index every source or use `--rebuild` instead.
 - `index --remove-source <id> --db <path>` removes one source's documents without reading any folder, so it works after the folder is gone. It deletes the documents with their chunks, vectors and full-text rows, and reports how many it removed. An id the index does not hold is an error that lists the ids it does, and a missing database is never created.
 - The stored crawl summary combines the sources conservatively: the latest crawl completion, so `--fail-if-stale` trips if any source's crawl finished after the run started, and a last-success time only when every source reported one. A `files` source has no crawl, so it takes no part in that summary.
 - An index written by an earlier version is refused with a message to rebuild it; there is no migration.
@@ -392,7 +393,7 @@ A `files` source also reads office documents. The text is extracted and indexed 
 - Legacy binary `.xls` and `.ppt` files are not read and are ignored like any other file type. A file named `.docx`, `.xlsx` or `.pptx` that really is a legacy binary, or is another kind of package, is reported as `unsupported`.
 - The `.doc` reader is partial. It reads Word 97 to 2003 files through the piece table and has no styles, so there are no headings; headers, footers and comments are left out, and a table row is recognised by its end mark. A file from Word 95 or earlier, or one that only carries the `.doc` extension (RTF or HTML saved as `.doc`, for instance), is reported as `unsupported`.
 - There is no OCR. A PDF without a text layer (a scan) yields no document and is reported as `no text`.
-- Password protected files are skipped and reported as `encrypted`. Corrupt files are skipped as `corrupt`, and a file that takes longer than 60 seconds is skipped as `timeout`. One bad file never stops the run. The counts per reason are in `skipReasons` of the index output; see [docs/output-reference.md](docs/output-reference.md).
+- Password protected files are skipped and reported as `encrypted`. Corrupt files are skipped as `corrupt`, and a file that takes longer than 60 seconds is skipped as `timeout`. One bad file never stops the run, and it does not delete what the index already holds for it: a file that is `encrypted`, `corrupt`, `unsupported` or `timeout` keeps its earlier indexed text until it can be read again, and is counted in `unreadableFiles`. A file left out on purpose (`too large`, `not text`, `no text`) loses its earlier version. A folder where no file can be read is still an error, and the index is left as it was. The counts per reason are in `skipReasons` of the index output; see [docs/output-reference.md](docs/output-reference.md).
 - A PDF where some pages could not be read, or a workbook cut off at the cell limit (2,000,000 cells), is indexed with what was read and listed under `partialDocuments`.
 - Largest file: 100 MB for PDF, 50 MB for the other document formats, 8 MiB for text.
 - Word and OpenDocument text skip tracked deletions, comments, and generated tables of contents; footnotes are indexed under a `Footnotes` heading. PowerPoint skips footers, dates and slide numbers. Excel reads shared and inline strings, numbers, booleans and dates (as ISO dates), and skips hidden sheets; formulas are not evaluated, the stored result is read.

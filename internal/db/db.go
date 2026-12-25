@@ -1311,6 +1311,44 @@ func DeleteDocumentsNotIn(ctx context.Context, database *sql.DB, keepIDs []strin
 	return deleteDocumentsWhere(ctx, database, "id NOT IN ("+questionMarks(len(clean))+")", args...)
 }
 
+// DeleteSourceDocumentsNotIn removes the documents the listed sources hold that are not in
+// keepIDs, with their chunks, vectors and full-text rows. Documents of any other source are
+// never touched. An empty keepIDs clears the listed sources, which is how a source whose
+// scan found nothing left ends up empty while the others stay intact.
+func DeleteSourceDocumentsNotIn(ctx context.Context, database *sql.DB, sourceIDs []string, keepIDs []string) (int64, error) {
+	if database == nil {
+		return 0, fmt.Errorf("database is nil")
+	}
+
+	sources := make([]any, 0, len(sourceIDs))
+	for _, id := range sourceIDs {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			sources = append(sources, id)
+		}
+	}
+	if len(sources) == 0 {
+		return 0, fmt.Errorf("no source ids given: refusing to delete outside a source")
+	}
+
+	keep := make([]any, 0, len(keepIDs))
+	for _, id := range keepIDs {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			keep = append(keep, id)
+		}
+	}
+
+	predicate := "source_id IN (" + questionMarks(len(sources)) + ")"
+	args := sources
+	if len(keep) > 0 {
+		predicate += " AND id NOT IN (" + questionMarks(len(keep)) + ")"
+		args = append(args, keep...)
+	}
+
+	return deleteDocumentsWhere(ctx, database, predicate, args...)
+}
+
 // ErrSourceNotFound is returned by RemoveSourceDocuments when the index holds no
 // document from the requested source.
 var ErrSourceNotFound = errors.New("no documents from that source")

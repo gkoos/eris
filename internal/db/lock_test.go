@@ -106,6 +106,28 @@ func TestWriterLocksExcludeEachOtherButNotTheIndexLock(t *testing.T) {
 	_ = second.Release()
 }
 
+func TestLocksFollowASymlinkToTheSameDatabase(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.db")
+	alias := filepath.Join(dir, "alias.db")
+	if err := os.WriteFile(real, nil, 0o644); err != nil {
+		t.Fatalf("create database file: %v", err)
+	}
+	if err := os.Symlink(real, alias); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+
+	first, err := AcquireWriterLock(real)
+	if err != nil {
+		t.Fatalf("writer lock: %v", err)
+	}
+	defer func() { _ = first.Release() }()
+
+	if _, err := acquireLockFile(alias, ".writer.lock", true, 100*time.Millisecond); !errors.Is(err, ErrBusy) {
+		t.Fatalf("writer lock through a symlink: err = %v, want ErrBusy", err)
+	}
+}
+
 func TestReleaseOnNilLockIsSafe(t *testing.T) {
 	var lock *Lock
 	if err := lock.Release(); err != nil {

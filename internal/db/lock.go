@@ -1,7 +1,9 @@
 package db
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +55,10 @@ func acquireLockFile(dbPath string, suffix string, exclusive bool, timeout time.
 	if err := os.MkdirAll(filepath.Dir(absPath), 0755); err != nil {
 		return nil, fmt.Errorf("create db parent directory: %w", err)
 	}
+	absPath, err = canonicalPath(absPath)
+	if err != nil {
+		return nil, fmt.Errorf("resolve db path %q: %w", dbPath, err)
+	}
 
 	lockPath := absPath + suffix
 	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0644)
@@ -81,6 +87,24 @@ func acquireLockFile(dbPath string, suffix string, exclusive bool, timeout time.
 		}
 		time.Sleep(lockPollInterval)
 	}
+}
+
+// canonicalPath resolves symlinks so every name for one database file derives the same lock
+// file. A database that does not exist yet is resolved through its parent directory.
+func canonicalPath(absPath string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(absPath)
+	if err == nil {
+		return resolved, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(absPath))
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(parent, filepath.Base(absPath)), nil
 }
 
 // Release drops the lock. It is safe to call on a nil Lock.

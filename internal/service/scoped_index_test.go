@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gkoos/eris/internal/db"
@@ -148,6 +149,61 @@ func TestScopedRefreshOfAFilesSourceKeepsTheCrawlSnapshot(t *testing.T) {
 	stored, err := db.LatestCorpusSnapshot(ctx, database)
 	if err != nil || stored == nil || stored.CompletedAt != "2999-01-01T10:05:00Z" {
 		t.Fatalf("stored snapshot = %+v, %v, want the crawl completion kept so staleness is still detected", stored, err)
+	}
+}
+
+func TestScopedRunRefusesToLeaveTheIndexWithPartialVectors(t *testing.T) {
+	_, _, dbPath, both, _ := scopedFixture(t)
+	ctx := context.Background()
+
+	_, err := Index(ctx, IndexRequest{Sources: both[:1], DBPath: dbPath, Embedding: embedding.Options{Skip: true}, Scoped: true})
+	if err == nil || !strings.Contains(err.Error(), "without embeddings") {
+		t.Fatalf("scoped run without embeddings over vectors: err = %v, want a refusal", err)
+	}
+
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = database.Close() }()
+	if _, err := database.ExecContext(ctx, `DELETE FROM embeddings`); err != nil {
+		t.Fatalf("drop vectors: %v", err)
+	}
+
+	// With no vectors left, embedding only one source would leave the other bare.
+	_, err = Index(ctx, IndexRequest{Sources: both[:1], DBPath: dbPath, Provider: embeddingtest.New(8), Scoped: true})
+	if err == nil || !strings.Contains(err.Error(), "no vectors") {
+		t.Fatalf("scoped run over a vector-less index: err = %v, want a refusal", err)
+	}
+}
+
+func TestScopedRunOnAnEmptyIndexMayEmbed(t *testing.T) {
+	a := writeTwoSectionFolder(t, "apricot alpha", "avocado anchor")
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+
+	if _, err := Index(context.Background(), IndexRequest{Sources: []indexer.Source{{ID: "a", Folder: a}}, DBPath: dbPath, Provider: embeddingtest.New(8), Scoped: true}); err != nil {
+		t.Fatalf("scoped run on an empty index: %v", err)
+	}
+}
+
+func TestScopedFilesRefreshWithoutAnySnapshotStillRecordsOne(t *testing.T) {
+	_, _, dbPath, both, _ := scopedFixture(t)
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = database.Close() }()
+	if _, err := database.ExecContext(context.Background(), `DELETE FROM corpus_snapshot`); err != nil {
+		t.Fatalf("clear snapshots: %v", err)
+	}
+
+	resp, err := Index(context.Background(), IndexRequest{Sources: both[:1], DBPath: dbPath, Scoped: true})
+	if err != nil {
+		t.Fatalf("scoped index: %v", err)
+	}
+	stored, err := db.LatestCorpusSnapshot(context.Background(), database)
+	if err != nil || stored == nil || stored.RunID != resp.RunID || resp.Corpus.IndexedAt == "" {
+		t.Fatalf("stored = %+v, %v; response = %+v, want a snapshot for this run", stored, err, resp.Corpus)
 	}
 }
 

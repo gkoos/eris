@@ -270,7 +270,7 @@ func (a *App) runIndex(args []string) int {
 		}
 	}
 
-	return staleExit("index", indexResp.Corpus, *failIfStale, scopedHint(reindexHint(sources, dbPath, *configPath), *scoped))
+	return staleExit("index", indexResp.Corpus, *failIfStale, indexHint(sources, indexResp.Sources, dbPath, *configPath, *scoped))
 }
 
 // embeddingFlags collects the shared embedding flag surface. Every flag maps to
@@ -967,14 +967,25 @@ func reindexHint(sources []indexer.Source, dbPath, configPath string) string {
 	return strings.Join(parts, " ")
 }
 
-// scopedHint keeps a scoped run scoped when it is repeated: without the flag the listed
-// sources would replace the whole index and delete every source not named.
-func scopedHint(hint string, scoped bool) string {
-	if scoped {
-		return hint + " --scoped"
+// indexHint is the recovery command after an index run found the corpus stale. A scoped
+// run keeps its flag, because without it the listed sources would replace the whole index
+// and delete every source not named. A scoped run that read no crawler output cannot clear
+// the condition by repeating itself: the stale crawl belongs to a Confluence source it did
+// not touch, so the hint asks for one of those instead.
+func indexHint(sources []indexer.Source, results []service.SourceResult, dbPath, configPath string, scoped bool) string {
+	if !scoped {
+		return reindexHint(sources, dbPath, configPath)
 	}
 
-	return hint
+	for _, result := range results {
+		if result.Type == indexer.TypeConfluence {
+			return reindexHint(sources, dbPath, configPath) + " --scoped"
+		}
+	}
+
+	hint := reindexHint(nil, dbPath, configPath)
+
+	return strings.Replace(hint, "<folder>", "--source <confluence-id>=<folder>", 1) + " --scoped"
 }
 
 // resolveIndexSources picks what to index: --source flags, then a folder argument, then

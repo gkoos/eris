@@ -51,7 +51,8 @@ type SourceResult struct {
 	SkipReasons map[string]int
 	// PartialDocuments lists documents that were indexed with part of their content missing.
 	PartialDocuments []indexer.PartialDocument
-	// UnreadableFiles counts files that could not be read as a whole item. Whatever the\n\t// index already holds for them is kept instead of being deleted.
+	// UnreadableFiles counts files that could not be read as a whole item. Whatever the
+	// index already holds for them is kept instead of being deleted.
 	UnreadableFiles int
 }
 
@@ -178,15 +179,9 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		embeddingName = embProvider.Name()
 	}
 
-	if req.Scoped && embeddingName != "" {
-		manifest, err := db.EmbeddingManifest(ctx, database)
-		if err != nil {
-			return nil, fmt.Errorf("index embedding identity check failed: %w", err)
-		}
-		for _, name := range manifest.Names {
-			if name != embeddingName {
-				return nil, fmt.Errorf("a scoped run would mix embedding identities: the index holds vectors from %q and this run uses %q; index every source or rebuild instead", name, embeddingName)
-			}
+	if req.Scoped {
+		if err := checkScopedEmbeddingIdentity(ctx, database, sources, embeddingName); err != nil {
+			return nil, err
 		}
 	}
 
@@ -406,6 +401,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		SeedCount:   crawl.SeedCount,
 		PageCount:   crawl.PageCount,
 	}
+	preserved := false
 	if req.Scoped && len(crawls) == 0 {
 		previous, err := db.LatestCorpusSnapshot(ctx, database)
 		if err != nil {
@@ -413,8 +409,19 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		}
 		if previous != nil {
 			snapshot = *previous
+			preserved = true
 		}
-	} else {
+	}
+	if !preserved {
+		if req.Scoped {
+			// The snapshot describes the whole index, so a scoped run counts every document
+			// it holds, not only the refreshed ones.
+			total, err := db.GetStats(ctx, database)
+			if err != nil {
+				return nil, fmt.Errorf("index db stats failed: %w", err)
+			}
+			snapshot.PageCount = total.Documents
+		}
 		if err := db.RecordCorpusSnapshot(ctx, database, run.ID, snapshot); err != nil {
 			return nil, fmt.Errorf("index corpus snapshot failed: %w", err)
 		}
@@ -515,4 +522,44 @@ func embedStoredChunks(ctx context.Context, database *sql.DB, provider embedding
 	}
 
 	return written, nil
+}
+
+// checkScopedEmbeddingIdentity refuses a scoped run that would leave the index with vectors
+// of two identities, or with vectors for only some of its documents. Either one makes vector
+// and hybrid queries reject or under-serve the sources the run did not touch.
+func checkScopedEmbeddingIdentity(ctx context.Context, database *sql.DB, sources []indexer.Source, embeddingName string) error {
+	manifest, err := db.EmbeddingManifest(ctx, database)
+	if err != nil {
+		return fmt.Errorf("index embedding identity check failed: %w", err)
+	}
+
+	if embeddingName == "" {
+		if len(manifest.Names) > 0 {
+			return fmt.Errorf("a scoped run without embeddings would leave the sources it refreshes without the vectors %q the rest of the index holds; index every source or rebuild instead", manifest.Names[0])
+		}
+		return nil
+	}
+
+	for _, name := range manifest.Names {
+		if name != embeddingName {
+			return fmt.Errorf("a scoped run would mix embedding identities: the index holds vectors from %q and this run uses %q; index every source or rebuild instead", name, embeddingName)
+		}
+	}
+	if len(manifest.Names) > 0 {
+		return nil
+	}
+
+	sourceIDs := make([]string, 0, len(sources))
+	for _, source := range sources {
+		sourceIDs = append(sourceIDs, source.ID)
+	}
+	others, err := db.CountDocumentsOutsideSources(ctx, database, sourceIDs)
+	if err != nil {
+		return fmt.Errorf("index embedding identity check failed: %w", err)
+	}
+	if others > 0 {
+		return fmt.Errorf("a scoped run would embed only the sources it refreshes: the other %d documents in the index have no vectors; index every source or rebuild instead", others)
+	}
+
+	return nil
 }

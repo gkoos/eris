@@ -1897,3 +1897,25 @@ func randomID(bytes int) (string, error) {
 	}
 	return hex.EncodeToString(b), nil
 }
+
+// CountDocumentsOutsideSources counts the documents that belong to none of the listed sources.
+func CountDocumentsOutsideSources(ctx context.Context, database *sql.DB, sourceIDs []string) (int, error) {
+	if database == nil {
+		return 0, fmt.Errorf("database is nil")
+	}
+	if len(sourceIDs) == 0 {
+		return 0, fmt.Errorf("no source ids given")
+	}
+
+	args := make([]any, 0, len(sourceIDs))
+	for _, id := range sourceIDs {
+		args = append(args, id)
+	}
+
+	var count int
+	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM documents WHERE source_id NOT IN (`+questionMarks(len(args))+`)`, args...).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count documents outside sources: %w", err)
+	}
+
+	return count, nil
+}

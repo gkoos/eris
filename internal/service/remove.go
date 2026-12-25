@@ -51,6 +51,12 @@ func RemoveSource(ctx context.Context, dbPath string, sourceID string) (*RemoveS
 	}
 	defer func() { _ = lock.Release() }()
 
+	writer, err := db.AcquireWriterLock(dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("index writer lock failed: %w", err)
+	}
+	defer func() { _ = writer.Release() }()
+
 	database, err := db.Open(dbPath)
 	if err != nil {
 		return nil, db.WrapBusy(err)

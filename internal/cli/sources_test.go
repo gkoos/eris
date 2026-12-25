@@ -6,6 +6,7 @@ import (
 
 	"github.com/gkoos/eris/internal/config"
 	"github.com/gkoos/eris/internal/indexer"
+	"github.com/gkoos/eris/internal/service"
 )
 
 func TestResolveIndexSourcesPrecedence(t *testing.T) {
@@ -85,6 +86,26 @@ func TestReindexHintNamesTheSources(t *testing.T) {
 	want := "eris index --source a=one --source b=two --db idx.db"
 	if got != want {
 		t.Fatalf("several sources: %q, want %q", got, want)
+	}
+}
+
+func TestIndexHintKeepsAScopedRunScopedAndAsksForACrawlWhenNoneWasRead(t *testing.T) {
+	sources := []indexer.Source{{ID: "a", Folder: "one"}}
+	base := reindexHint(sources, "idx.db", "")
+
+	if got := indexHint(sources, nil, "idx.db", "", false); got != base {
+		t.Fatalf("unscoped hint = %q, want %q", got, base)
+	}
+
+	crawled := []service.SourceResult{{ID: "a", Type: indexer.TypeConfluence}}
+	if got := indexHint(sources, crawled, "idx.db", "", true); got != base+" --scoped" {
+		t.Fatalf("scoped hint with a crawl = %q", got)
+	}
+
+	files := []service.SourceResult{{ID: "a", Type: indexer.TypeFiles}}
+	want := "eris index --source <confluence-id>=<folder> --db idx.db --scoped"
+	if got := indexHint(sources, files, "idx.db", "", true); got != want {
+		t.Fatalf("scoped hint without a crawl = %q, want %q", got, want)
 	}
 }
 

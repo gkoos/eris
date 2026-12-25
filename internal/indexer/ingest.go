@@ -91,6 +91,12 @@ type Corpus struct {
 	SkipReasons map[string]int
 	// Partial lists documents that were indexed but not read completely.
 	Partial []PartialDocument
+	// Retained lists the ids of documents whose file was found but could not be read as a
+	// whole item (corrupt, encrypted, timed out, unsupported). They are not in Documents,
+	// yet a missing result is not evidence of deletion: the caller keeps what the index
+	// already holds for them. A file left out on purpose (too large, not text, empty)
+	// is not listed, so its earlier version is removed.
+	Retained []string
 }
 
 // PartialDocument is a document that was indexed with part of its content missing, such as

@@ -223,6 +223,7 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 
 	docs := make([]DocumentInput, 0, len(files))
 	var partial []PartialDocument
+	var retained []string
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return Corpus{}, err
@@ -237,6 +238,9 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 				continue
 			case outcome.reason != "":
 				skips.add(outcome.reason)
+				if isItemFailure(outcome.reason) {
+					retained = append(retained, source.ID+"/"+file.RelPath)
+				}
 				continue
 			}
 			if outcome.partial != nil {
@@ -316,7 +320,20 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 		Skipped:     skips.total(),
 		SkipReasons: skips.byName(),
 		Partial:     partial,
+		Retained:    retained,
 	}, nil
+}
+
+// isItemFailure tells a file the extractor could not read as a whole item from one that is
+// left out on purpose. A failed item says nothing about whether the document is still
+// wanted, so its earlier version is kept; an excluded one is gone from the index.
+func isItemFailure(reason extract.Reason) bool {
+	switch reason {
+	case extract.ReasonCorrupt, extract.ReasonEncrypted, extract.ReasonTimeout, extract.ReasonUnsupported:
+		return true
+	default:
+		return false
+	}
 }
 
 // extractedOutcome says what became of an extractor-handled file that produced no document

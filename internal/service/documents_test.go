@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gkoos/eris/internal/db"
 	"github.com/gkoos/eris/internal/embedding"
 	"github.com/gkoos/eris/internal/embedding/embeddingtest"
 	"github.com/gkoos/eris/internal/extract"
@@ -200,6 +201,93 @@ func TestIndexRemovesDocumentsOfDeletedFiles(t *testing.T) {
 	}
 	if countResults(t, dbPath, "alpha") != 0 || countResults(t, dbPath, "beta") != 1 {
 		t.Fatal("only the deleted file's document may leave the index")
+	}
+}
+
+func TestIndexKeepsTheEarlierVersionOfAFileThatBecomesUnreadable(t *testing.T) {
+	registerStubFormat(t)
+	ctx := context.Background()
+	root := writeNotesFolder(t, map[string]string{"a.stub": "P|alpha", "b.stub": "P|beta"})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	request := IndexRequest{Sources: docSources(root), DBPath: dbPath, Provider: embeddingtest.New(8)}
+
+	if _, err := Index(ctx, request); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.stub"), []byte("ENCRYPTED"), 0644); err != nil {
+		t.Fatalf("break file: %v", err)
+	}
+	setModTime(t, filepath.Join(root, "a.stub"), time.Hour)
+
+	for _, scoped := range []bool{false, true} {
+		request.Scoped = scoped
+		resp, err := Index(ctx, request)
+		if err != nil {
+			t.Fatalf("scoped = %v: %v", scoped, err)
+		}
+		if resp.Deleted != 0 || resp.Sources[0].UnreadableFiles != 1 {
+			t.Fatalf("scoped = %v: deleted = %d, unreadable = %d, want 0 and 1", scoped, resp.Deleted, resp.Sources[0].UnreadableFiles)
+		}
+		if countResults(t, dbPath, "alpha") != 1 || countResults(t, dbPath, "beta") != 1 {
+			t.Fatalf("scoped = %v: an unreadable file must keep its earlier text", scoped)
+		}
+	}
+}
+
+func TestIndexReembedsAnUnreadableFileWhenTheProviderChanges(t *testing.T) {
+	registerStubFormat(t)
+	ctx := context.Background()
+	root := writeNotesFolder(t, map[string]string{"a.stub": "P|alpha", "b.stub": "P|beta"})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+
+	if _, err := Index(ctx, IndexRequest{Sources: docSources(root), DBPath: dbPath, Provider: embeddingtest.New(8)}); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.stub"), []byte("ENCRYPTED"), 0644); err != nil {
+		t.Fatalf("break file: %v", err)
+	}
+	setModTime(t, filepath.Join(root, "a.stub"), time.Hour)
+
+	other := embeddingtest.NewWithCaps("stub:other", 8, embedding.Caps{Semantic: true})
+	if _, err := Index(ctx, IndexRequest{Sources: docSources(root), DBPath: dbPath, Provider: other}); err != nil {
+		t.Fatalf("index with a new provider: %v", err)
+	}
+
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = database.Close() }()
+	var chunks, withoutVector int
+	if err := database.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.chunk_id = c.id AND e.name = 'stub:other')), 0) FROM chunks c`).Scan(&chunks, &withoutVector); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if chunks != 2 || withoutVector != 0 {
+		t.Fatalf("chunks = %d, without a vector = %d, want 2 and 0: the retained file must be re-embedded", chunks, withoutVector)
+	}
+}
+
+func TestIndexRemovesTheDocumentOfAFileThatNowHoldsNoText(t *testing.T) {
+	registerStubFormat(t)
+	ctx := context.Background()
+	root := writeNotesFolder(t, map[string]string{"a.stub": "P|alpha", "b.stub": "P|beta"})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	request := IndexRequest{Sources: docSources(root), DBPath: dbPath, Provider: embeddingtest.New(8)}
+
+	if _, err := Index(ctx, request); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.stub"), []byte("nothing readable"), 0644); err != nil {
+		t.Fatalf("empty file: %v", err)
+	}
+	setModTime(t, filepath.Join(root, "a.stub"), time.Hour)
+
+	resp, err := Index(ctx, request)
+	if err != nil || resp.Deleted != 1 {
+		t.Fatalf("resp = %+v, %v, want the emptied file's document removed", resp, err)
+	}
+	if countResults(t, dbPath, "alpha") != 0 {
+		t.Fatal("a file that holds no text is excluded, so its earlier text must go")
 	}
 }
 

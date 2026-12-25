@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"strings"
@@ -347,6 +348,16 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	}
 
 	var deleted int64
+	if embProvider.Caps().Enabled() && len(retainedIDs) > 0 {
+		// Retained documents were not re-read, so the loop above never embedded them. Embed
+		// their stored text now, before the previous identity's vectors are pruned.
+		reembedded, err := embedStoredChunks(ctx, database, embProvider, embOptions.Context, retainedIDs)
+		if err != nil {
+			return nil, err
+		}
+		embeddingWrites += reembedded
+	}
+
 	if req.Scoped {
 		sourceIDs := make([]string, 0, len(sources))
 		for _, source := range sources {
@@ -466,4 +477,42 @@ func resolveIndexProvider(injected embedding.Provider, options embedding.Options
 		return nil, embedding.Options{}, "", err
 	}
 	return resolution.Provider, resolution.Options, resolution.Source, nil
+}
+
+// embedStoredChunks embeds the stored text of documents that were not re-read, with the
+// same header the indexing loop uses, and returns the number of vectors written.
+func embedStoredChunks(ctx context.Context, database *sql.DB, provider embedding.Provider, selection []string, documentIDs []string) (int, error) {
+	chunks, err := db.ChunksMissingEmbedding(ctx, database, documentIDs, provider.Name())
+	if err != nil {
+		return 0, fmt.Errorf("index retained chunk lookup failed: %w", err)
+	}
+
+	const batchSize = 64
+	written := 0
+	for start := 0; start < len(chunks); start += batchSize {
+		batch := chunks[start:min(start+batchSize, len(chunks))]
+		texts := make([]string, 0, len(batch))
+		for _, chunk := range batch {
+			texts = append(texts, embedding.DocumentText(selection, embedding.ContextFields{Title: chunk.Title, Space: chunk.Space, Section: chunk.Section}, chunk.Text))
+		}
+
+		vectors, err := provider.Embed(ctx, embedding.KindDocument, texts)
+		if err != nil {
+			return 0, fmt.Errorf("index retained embedding failed: %w", err)
+		}
+		records := make([]db.EmbeddingRecord, 0, len(vectors))
+		for i, vector := range vectors {
+			if i >= len(batch) {
+				break
+			}
+			records = append(records, db.EmbeddingRecord{ChunkID: batch[i].ID, Name: provider.Name(), Dimension: len(vector), Vector: vector})
+		}
+		count, err := db.UpsertEmbeddings(ctx, database, records)
+		if err != nil {
+			return 0, fmt.Errorf("index retained embedding persistence failed: %w", err)
+		}
+		written += count
+	}
+
+	return written, nil
 }

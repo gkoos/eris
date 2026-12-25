@@ -270,7 +270,7 @@ func (a *App) runIndex(args []string) int {
 		}
 	}
 
-	return staleExit("index", indexResp.Corpus, *failIfStale, reindexHint(sources, dbPath, *configPath))
+	return staleExit("index", indexResp.Corpus, *failIfStale, scopedHint(reindexHint(sources, dbPath, *configPath), *scoped))
 }
 
 // embeddingFlags collects the shared embedding flag surface. Every flag maps to
@@ -965,6 +965,16 @@ func reindexHint(sources []indexer.Source, dbPath, configPath string) string {
 	}
 
 	return strings.Join(parts, " ")
+}
+
+// scopedHint keeps a scoped run scoped when it is repeated: without the flag the listed
+// sources would replace the whole index and delete every source not named.
+func scopedHint(hint string, scoped bool) string {
+	if scoped {
+		return hint + " --scoped"
+	}
+
+	return hint
 }
 
 // resolveIndexSources picks what to index: --source flags, then a folder argument, then

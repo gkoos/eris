@@ -989,6 +989,62 @@ WHERE d.id = ?`, documentID).Scan(&stored, &chunks)
 	return err == nil && vectors == chunks
 }
 
+// ChunkToEmbed is a stored chunk with the document fields that feed its embedding header.
+type ChunkToEmbed struct {
+	ID      string
+	Title   string
+	Space   string
+	Section string
+	Text    string
+}
+
+// ChunksMissingEmbedding returns the stored chunks of the given documents that have no
+// vector for the named identity, so a document that was not re-read can still be
+// embedded with a new provider from the text already in the index.
+func ChunksMissingEmbedding(ctx context.Context, database *sql.DB, documentIDs []string, name string) ([]ChunkToEmbed, error) {
+	if database == nil {
+		return nil, fmt.Errorf("database is nil")
+	}
+
+	const batch = 500
+	var chunks []ChunkToEmbed
+	for start := 0; start < len(documentIDs); start += batch {
+		end := min(start+batch, len(documentIDs))
+		ids := documentIDs[start:end]
+		args := make([]any, 0, len(ids)+1)
+		args = append(args, name)
+		for _, id := range ids {
+			args = append(args, id)
+		}
+
+		query := `SELECT c.id, d.title, d.space_key, c.section, c.text
+FROM chunks c
+JOIN documents d ON d.id = c.document_id
+WHERE NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.chunk_id = c.id AND e.name = ?)
+  AND c.document_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)
+ORDER BY c.document_id, c.chunk_index`
+		rows, err := database.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("query chunks missing embeddings: %w", err)
+		}
+		for rows.Next() {
+			var chunk ChunkToEmbed
+			if err := rows.Scan(&chunk.ID, &chunk.Title, &chunk.Space, &chunk.Section, &chunk.Text); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("scan chunk missing embedding: %w", err)
+			}
+			chunks = append(chunks, chunk)
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("read chunks missing embeddings: %w", err)
+		}
+	}
+
+	return chunks, nil
+}
+
 // DeleteEmbeddingsNotNamed removes vectors belonging to another identity, so an
 // index only ever holds one vector space.
 func DeleteEmbeddingsNotNamed(ctx context.Context, database *sql.DB, name string) (int64, error) {

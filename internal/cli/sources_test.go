@@ -88,6 +88,16 @@ func TestReindexHintNamesTheSources(t *testing.T) {
 	}
 }
 
+func TestScopedHintKeepsAScopedRunScoped(t *testing.T) {
+	hint := reindexHint([]indexer.Source{{ID: "a", Folder: "one"}}, "idx.db", "")
+	if got := scopedHint(hint, true); got != hint+" --scoped" {
+		t.Fatalf("scoped hint = %q", got)
+	}
+	if got := scopedHint(hint, false); got != hint {
+		t.Fatalf("unscoped hint = %q", got)
+	}
+}
+
 func TestStatsHintKeepsTheConfiguredSources(t *testing.T) {
 	configured := []config.Source{{ID: "eng", Path: "exports/eng"}, {ID: "support", Path: "exports/support"}}
 

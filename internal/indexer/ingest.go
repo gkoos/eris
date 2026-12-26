@@ -54,8 +54,10 @@ type DocumentInput struct {
 	SourceURL   string
 	ModifiedAt  string
 	ContentHash string
-	Metadata    Metadata
-	Chunks      []ChunkInput
+	// BlobSHA is the blob id a repository source read the file at, empty for a local file.
+	BlobSHA  string
+	Metadata Metadata
+	Chunks   []ChunkInput
 	// Content is the document text before chunking, and Sections its parts in order;
 	// both are stored so a reader never has to stitch chunks back together.
 	Content  string
@@ -109,6 +111,18 @@ type Corpus struct {
 	// the folder was being listed. Whatever the index holds at or below them is not known to
 	// be deleted, so the caller keeps it. Empty when the listing was complete.
 	Gaps []string
+	// CommitSHA is the commit a github source was read at. It is empty for every other type.
+	CommitSHA string
+	// Checked counts the items a listing offered, whether or not each produced a document.
+	Checked int
+	// Failed counts the items of a remote source that could not be downloaded or extracted as
+	// a whole. They are not in Documents and are not in Retained: a remote source removes what
+	// the index holds for them and retries on the next run.
+	Failed int
+	// KeepAll reports that the source was not read at all: its commit matched the index and
+	// the previous result had no item failures, so every document the index holds for the
+	// source stays exactly as it is.
+	KeepAll bool
 }
 
 // PartialDocument is a document that was indexed with part of its content missing, such as
@@ -132,6 +146,10 @@ type LoadOptions struct {
 	// Exclude lists absolute paths a files source never reads as documents: the index's own
 	// database, sidecars and lock files, which may sit inside the source folder.
 	Exclude []string
+	// GitHub carries what a github source needs besides its configuration: the client, the
+	// checkpoint the index already holds for the source, and the test of whether a blob the
+	// source lists is already indexed. It is ignored for every other type.
+	GitHub *GitHubLoad
 }
 
 type ChunkInput struct {
@@ -181,8 +199,11 @@ func LoadSource(source Source, chunkSize int, overlap int) (Corpus, error) {
 // LoadSourceWith is LoadSource with a context, which stops the read of a large folder, and
 // options.
 func LoadSourceWith(ctx context.Context, source Source, chunkSize int, overlap int, opts LoadOptions) (Corpus, error) {
-	if source.Type == TypeFolder || source.Type == TypeFile {
+	switch source.Type {
+	case TypeFolder, TypeFile:
 		return loadFiles(ctx, source, chunkSize, overlap, opts)
+	case TypeGitHub:
+		return loadGitHub(ctx, source, chunkSize, overlap, opts)
 	}
 
 	return loadCorpus(source, chunkSize, overlap)

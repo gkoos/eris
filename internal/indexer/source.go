@@ -38,10 +38,10 @@ func IsKnownType(sourceType string) bool {
 	return IsLocalType(sourceType) || sourceType == TypeConfluence || sourceType == TypeGitHub
 }
 
-// IsIndexableType reports whether this build can read the type. The remote connectors
-// are not available yet.
+// IsIndexableType reports whether this build can read the type. The direct Confluence
+// crawler is not available yet.
 func IsIndexableType(sourceType string) bool {
-	return sourceType == TypeFile || sourceType == TypeFolder || sourceType == TypeConfluence2md
+	return sourceType == TypeFile || sourceType == TypeFolder || sourceType == TypeConfluence2md || sourceType == TypeGitHub
 }
 
 // DefaultSourceID names the source created for a single folder given without an id.
@@ -75,16 +75,32 @@ func SingleSource(folder string) []Source {
 }
 
 // ParseSourceSpec reads an "id=folder" or "id:type=folder" flag value. Without a type,
-// the type is detected from the folder.
+// the type is detected from the folder. A github source carries no folder, so it is written
+// "id:github=owner/name@branch".
 func ParseSourceSpec(spec string) (Source, error) {
-	name, folder, found := strings.Cut(spec, "=")
+	name, input, found := strings.Cut(spec, "=")
 	if !found {
-		return Source{}, fmt.Errorf("source %q must be written id=folder or id:type=folder", spec)
+		return Source{}, fmt.Errorf("source %q must be written id=folder, id:type=folder or id:github=owner/name@branch", spec)
 	}
 
 	id, sourceType, _ := strings.Cut(name, ":")
+	source := Source{ID: strings.TrimSpace(id), Type: strings.TrimSpace(sourceType)}
+	input = strings.TrimSpace(input)
 
-	return Source{ID: strings.TrimSpace(id), Type: strings.TrimSpace(sourceType), Folder: strings.TrimSpace(folder)}, nil
+	if source.Type == TypeGitHub {
+		repository, branch, ok := strings.Cut(input, "@")
+		if !ok || strings.TrimSpace(repository) == "" || strings.TrimSpace(branch) == "" {
+			return Source{}, fmt.Errorf("source %q of type github must be written id:github=owner/name@branch", spec)
+		}
+		source.Repository = strings.TrimSpace(repository)
+		source.Branch = strings.TrimSpace(branch)
+
+		return source, nil
+	}
+
+	source.Folder = input
+
+	return source, nil
 }
 
 // DetectType reads the type of a new local path that was given none: a crawler output

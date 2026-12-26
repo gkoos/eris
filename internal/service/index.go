@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gkoos/eris-connectors/github"
 	"github.com/gkoos/eris/internal/db"
 	"github.com/gkoos/eris/internal/embedding"
 	"github.com/gkoos/eris/internal/indexer"
@@ -41,6 +42,9 @@ type IndexRequest struct {
 	// retries after an uncertain outcome reads it back to learn whether the attempt
 	// committed.
 	AttemptID string
+	// GitHub overrides the client github sources read through. Tests inject one pointed at a
+	// test server here; command paths leave it nil and build one from the environment.
+	GitHub *github.Client
 }
 
 // SourceResult is what one source contributed to an index run.
@@ -61,6 +65,14 @@ type SourceResult struct {
 	// UnreadableFiles counts files that could not be read as a whole item. Whatever the
 	// index already holds for them is kept instead of being deleted.
 	UnreadableFiles int
+	// FailedFiles counts items of a remote source that could not be downloaded or extracted
+	// as a whole. Whatever the index held for them was removed, and the next run retries them.
+	FailedFiles int
+	// CommitSHA is the commit a github source was read at.
+	CommitSHA string
+	// Repository and Branch identify a github source; both are empty for every other type.
+	Repository string
+	Branch     string
 	// AttemptID, CompletedAt, Outcome and Warnings are the result committed for this source
 	// by the run, read back from what was stored.
 	AttemptID   string
@@ -178,6 +190,8 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			MetadataPath: summary.MetadataPath,
 			PageCount:    summary.PageCount,
 			CheckedFiles: summary.MarkdownChecked,
+			Repository:   source.Repository,
+			Branch:       source.Branch,
 		})
 	}
 
@@ -253,14 +267,32 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		return db.DocumentCurrent(ctx, database, documentID, modifiedAt, embeddingName)
 	}}
 
+	// A github source reads through one client for the whole run. The token comes from the
+	// environment and never from the shared configuration.
+	githubClient := req.GitHub
+	if githubClient == nil && hasGitHubSource(sources) {
+		githubClient = newGitHubClient()
+	}
+
 	var documents []indexer.DocumentInput
 	var retainedIDs []string
+	// keptByCheck counts the documents a source kept because its commit was already indexed.
+	keptByCheck := 0
 	// crawls holds the crawl each exported-crawl source reported, by position in sources.
 	// Only those sources have crawl times, so a plain folder is never given a crawl.
 	crawls := make([]*indexer.CrawlInfo, len(sources))
 	var totalPages, totalChecked int
 	for i, source := range sources {
-		corpus, err := indexer.LoadSourceWith(ctx, source, indexer.DefaultChunkSize, indexer.DefaultChunkOverlap, loadOptions)
+		sourceOptions := loadOptions
+		if source.Type == indexer.TypeGitHub {
+			githubLoad, err := githubLoadFor(ctx, database, source.ID, githubClient, req.Rebuild, embeddingName)
+			if err != nil {
+				return nil, fmt.Errorf("index ingestion failed for source %q: %w", source.ID, err)
+			}
+			sourceOptions.GitHub = githubLoad
+		}
+
+		corpus, err := indexer.LoadSourceWith(ctx, source, indexer.DefaultChunkSize, indexer.DefaultChunkOverlap, sourceOptions)
 		if err != nil {
 			return nil, fmt.Errorf("index ingestion failed for source %q: %w", source.ID, err)
 		}
@@ -278,7 +310,25 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		sourceResults[i].SkipReasons = corpus.SkipReasons
 		sourceResults[i].PartialDocuments = corpus.Partial
 		sourceResults[i].UnreadableFiles = len(corpus.Retained)
+		sourceResults[i].FailedFiles = corpus.Failed
+		sourceResults[i].CommitSHA = corpus.CommitSHA
+		if corpus.Checked > 0 {
+			sourceResults[i].CheckedFiles = corpus.Checked
+		}
 		retainedIDs = append(retainedIDs, corpus.Retained...)
+
+		// A source whose commit the index already holds and whose last result left no failure
+		// behind was not read at all: every document it holds stays exactly as it is, and the
+		// run commits the successful check against a fresh attempt.
+		if corpus.KeepAll {
+			kept, err := db.DocumentIDsUnder(ctx, database, source.ID, []string{"."})
+			if err != nil {
+				return nil, fmt.Errorf("index ingestion failed for source %q: %w", source.ID, err)
+			}
+			sourceResults[i].PageCount = len(kept)
+			retainedIDs = append(retainedIDs, kept...)
+			keptByCheck += len(kept)
+		}
 
 		// Part of the tree vanished while it was listed, so the documents the index holds
 		// below it are neither confirmed nor deleted: they are kept like unreadable items
@@ -291,11 +341,13 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			sourceResults[i].UnreadableFiles += len(gapIDs)
 			retainedIDs = append(retainedIDs, gapIDs...)
 		}
-		totalPages += len(corpus.Documents)
+		totalPages += sourceResults[i].PageCount
 		totalChecked += sourceResults[i].CheckedFiles
 	}
 
-	var inserted, updated, metadataUpdates, skipped, chunkWrites, embeddingWrites int
+	var inserted, updated, metadataUpdates, chunkWrites, embeddingWrites int
+	// Documents kept because their source's commit was already indexed count as skipped.
+	skipped := keptByCheck
 	var stagedDocuments []stagedDocument
 	emit := func(event ProgressEvent) {
 		if req.Progress != nil {
@@ -327,6 +379,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			LastModifiedAt: doc.ModifiedAt,
 			ContentHash:    doc.ContentHash,
 			MetadataHash:   doc.MetadataFingerprint(),
+			BlobSHA:        doc.BlobSHA,
 			Host:           doc.Metadata.Host,
 			CanonicalURL:   doc.Metadata.CanonicalURL,
 			Version:        doc.Metadata.Version,
@@ -609,13 +662,26 @@ type stagedDocument struct {
 // committedState builds the result a run commits for one source. The outcome carries a
 // warning when an item failed in isolation or was only indexed in part: the source's
 // other items were still committed, but a caller should not treat the run as clean.
+//
+// The failure flag drives the next sync of a remote source: it is set only when an isolated
+// item failure left a complete failure behind, so a retry compares the tree again. A local
+// source keeps what it holds for an unreadable item instead, and the same flag records that
+// something was kept rather than refreshed.
 func committedState(source indexer.Source, result SourceResult, crawl *indexer.CrawlInfo, runID, attemptID, indexedAt, completedAt string) db.SourceState {
 	warnings := []string{}
 	if result.UnreadableFiles > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d items could not be read; any earlier version in the index was kept", result.UnreadableFiles))
 	}
+	if result.FailedFiles > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d items could not be read and were removed from the index", result.FailedFiles))
+	}
 	for _, partial := range result.PartialDocuments {
 		warnings = append(warnings, fmt.Sprintf("%s was indexed in part (%s)", partial.Path, partial.Reason))
+	}
+
+	failed := result.UnreadableFiles > 0
+	if !indexer.IsLocalType(source.Type) {
+		failed = result.FailedFiles > 0
 	}
 
 	state := db.SourceState{
@@ -627,7 +693,8 @@ func committedState(source indexer.Source, result SourceResult, crawl *indexer.C
 		CompletedAt: completedAt,
 		Outcome:     db.OutcomeSuccess,
 		Warnings:    warnings,
-		HasFailures: result.UnreadableFiles > 0,
+		CommitSHA:   result.CommitSHA,
+		HasFailures: failed,
 	}
 	if len(warnings) > 0 {
 		state.Outcome = db.OutcomeSuccessWithWarnings
@@ -640,6 +707,55 @@ func committedState(source indexer.Source, result SourceResult, crawl *indexer.C
 	}
 
 	return state
+}
+
+// githubLoadFor reads the checkpoint the index holds for a github source and builds the
+// options its load runs with. A rebuild starts from an empty replacement index that holds no
+// checkpoint and no document, so every blob is read again and reported against the replacement.
+func githubLoadFor(ctx context.Context, database *sql.DB, sourceID string, client *github.Client, rebuild bool, embeddingName string) (*indexer.GitHubLoad, error) {
+	load := &indexer.GitHubLoad{
+		Client: client,
+		Current: func(documentID string, blobSHA string) bool {
+			return db.DocumentCurrentBlob(ctx, database, documentID, blobSHA, embeddingName)
+		},
+		Rebuild: rebuild,
+	}
+	if rebuild {
+		return load, nil
+	}
+
+	state, err := db.GetSourceState(ctx, database, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	if state != nil && state.Type == indexer.TypeGitHub {
+		load.Known = true
+		load.CommitSHA = state.CommitSHA
+		load.HasFailures = state.HasFailures
+	}
+
+	return load, nil
+}
+
+// newGitHubClient builds the repository client from the environment. The token is read from
+// GITHUB_TOKEN and never from a shared configuration file; ERIS_GITHUB_API_URL points the
+// client at another host, such as a GitHub Enterprise installation.
+func newGitHubClient() *github.Client {
+	return github.New(github.Options{
+		Token:   os.Getenv("GITHUB_TOKEN"),
+		APIBase: os.Getenv("ERIS_GITHUB_API_URL"),
+	})
+}
+
+// hasGitHubSource reports whether any source of the run reads a repository.
+func hasGitHubSource(sources []indexer.Source) bool {
+	for _, source := range sources {
+		if source.Type == indexer.TypeGitHub {
+			return true
+		}
+	}
+
+	return false
 }
 
 // resolveCommittedTypes gives each source without a type the one the index already holds

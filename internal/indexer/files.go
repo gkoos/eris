@@ -62,11 +62,67 @@ func (s skipCounts) byName() map[string]int {
 	return named
 }
 
-// sourceFile is one file a files source will index.
+// sourceFile is one file a source will index.
 type sourceFile struct {
 	// RelPath is the path below the source folder, with forward slashes.
 	RelPath string
 	ModTime time.Time
+	// BlobSHA is the blob id a repository source listed the file at. It is empty for a local
+	// file, whose identity is its path and modification time.
+	BlobSHA string
+}
+
+// itemHandle is one open item: its content readable at any offset, closed when the caller is
+// done with it.
+type itemHandle interface {
+	io.ReaderAt
+	Close() error
+}
+
+// itemReader opens the items of a source. A files source reads them through a root it cannot
+// leave; a repository source reads blobs through its API. Either way a failure to open one
+// item concerns that item alone, while a *acquire.SourceError concerns the whole source.
+type itemReader interface {
+	Open(key string, maxSize int64) (itemHandle, int64, error)
+}
+
+// localItems opens the files of a files source through its rooted reader.
+type localItems struct {
+	root *local.Root
+}
+
+func (l localItems) Open(key string, maxSize int64) (itemHandle, int64, error) {
+	handle, size, err := l.root.Open(key, maxSize)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return handle, size, nil
+}
+
+// readItem reads a whole text item through a source's reader, capped at maxSize. An item
+// that grew past the limit after it was listed is refused by size, as one listed over it
+// would be.
+func readItem(items itemReader, key string, maxSize int64) ([]byte, error) {
+	handle, size, err := items.Open(key, maxSize)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = handle.Close() }()
+
+	reader := io.Reader(io.NewSectionReader(handle, 0, size))
+	if maxSize > 0 {
+		reader = io.LimitReader(reader, maxSize+1)
+	}
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, &acquire.ItemError{Key: key, Err: err}
+	}
+	if maxSize > 0 && int64(len(data)) > maxSize {
+		return nil, &acquire.ItemError{Key: key, Err: acquire.ErrTooLarge}
+	}
+
+	return data, nil
 }
 
 // scanFiles lists the files a files source can read below a folder in path order, and counts
@@ -135,13 +191,16 @@ func skipReasonOf(reason acquire.SkipReason) extract.Reason {
 }
 
 // PreflightSource checks a source with the preflight that fits its type. The paths in exclude
-// are never read as documents.
+// are never read as documents. A github source has no local root to check: its repository and
+// branch are validated with the source, and the tree is read when the source is loaded.
 func PreflightSource(source Source, exclude []string) (*PreflightSummary, error) {
 	switch source.Type {
 	case TypeFile:
 		return PreflightFile(source.Folder, exclude...)
 	case TypeFolder:
 		return PreflightFiles(source.Folder, exclude...)
+	case TypeGitHub:
+		return &PreflightSummary{}, nil
 	}
 
 	return Preflight(source.Folder)
@@ -283,6 +342,7 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 		return Corpus{}, fmt.Errorf("open source folder %s: %w", rootDir, err)
 	}
 	defer func() { _ = root.Close() }()
+	items := localItems{root: root}
 
 	docs := make([]DocumentInput, 0, len(files))
 	var partial []PartialDocument
@@ -293,7 +353,7 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 		}
 
 		if extractor, extracted := extract.Lookup(extensionOf(file.RelPath)); extracted {
-			doc, outcome, err := loadExtracted(ctx, root, source, file, extractor, chunkSize, overlap, opts)
+			doc, outcome, err := loadExtracted(ctx, items, source, file, extractor, chunkSize, overlap, opts)
 			switch {
 			case err != nil:
 				return Corpus{}, err
@@ -312,14 +372,16 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 			continue
 		}
 
-		content, err := root.ReadFile(file.RelPath, maxFileSize)
+		content, err := readItem(items, file.RelPath, maxFileSize)
 		switch {
-		case errors.Is(err, local.ErrTooLarge):
+		case errors.Is(err, acquire.ErrTooLarge):
 			skips.add(extract.ReasonTooLarge)
 			continue
 		case errors.Is(err, local.ErrNotRegular):
 			skips.add(extract.ReasonNotText)
 			continue
+		case acquire.IsSourceError(err):
+			return Corpus{}, err
 		case ctx.Err() != nil:
 			return Corpus{}, ctx.Err()
 		case err != nil:
@@ -327,51 +389,13 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 			retained = append(retained, source.ID+"/"+file.RelPath)
 			continue
 		}
-		if !isText(content) {
-			skips.add(extract.ReasonNotText)
+
+		doc, reason := textDocument(source, file, content, chunkSize, overlap)
+		if reason != "" {
+			skips.add(reason)
 			continue
 		}
-
-		raw := strings.TrimPrefix(string(content), "\ufeff")
-		isMarkdown := strings.ToLower(filepath.Ext(file.RelPath)) != ".txt"
-
-		body := raw
-		if isMarkdown {
-			body = stripFrontMatter(raw)
-		}
-		clean := normalizeContent(body)
-		if strings.TrimSpace(clean) == "" {
-			skips.add(extract.ReasonNoText)
-			continue
-		}
-
-		// Plain text has no headings: a '#' line in it is text, not a section.
-		sections := []contentSection{{Text: strings.TrimSpace(clean)}}
-		title := strings.TrimSuffix(path.Base(file.RelPath), path.Ext(file.RelPath))
-		if isMarkdown {
-			sections = splitSections(clean)
-			if heading := firstHeading(clean); heading != "" {
-				title = heading
-			}
-		}
-
-		docID := source.ID + "/" + file.RelPath
-		sections = storedSections(sections)
-		chunks := chunkInputs(docID, chunkSections(sections, chunkSize, overlap))
-
-		docs = append(docs, DocumentInput{
-			ID:          docID,
-			PageID:      file.RelPath,
-			SourceID:    source.ID,
-			SourceType:  source.Type,
-			Title:       title,
-			LocalPath:   file.RelPath,
-			ModifiedAt:  file.ModTime.UTC().Format(time.RFC3339),
-			ContentHash: ContentHash(clean),
-			Chunks:      chunks,
-			Content:     clean,
-			Sections:    sectionInputs(sections),
-		})
+		docs = append(docs, doc)
 	}
 
 	// Files that were found but all left out on purpose, whether by the scan (over the size
@@ -393,6 +417,65 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 		Retained:    retained,
 		Gaps:        gaps,
 	}, nil
+}
+
+// textDocument builds the document of one text file. It returns the reason the file is left
+// out when its content is not usable text, and an empty reason when it was indexed.
+func textDocument(source Source, file sourceFile, content []byte, chunkSize int, overlap int) (DocumentInput, extract.Reason) {
+	if !isText(content) {
+		return DocumentInput{}, extract.ReasonNotText
+	}
+
+	raw := strings.TrimPrefix(string(content), "\ufeff")
+	isMarkdown := strings.ToLower(filepath.Ext(file.RelPath)) != ".txt"
+
+	body := raw
+	if isMarkdown {
+		body = stripFrontMatter(raw)
+	}
+	clean := normalizeContent(body)
+	if strings.TrimSpace(clean) == "" {
+		return DocumentInput{}, extract.ReasonNoText
+	}
+
+	// Plain text has no headings: a '#' line in it is text, not a section.
+	sections := []contentSection{{Text: strings.TrimSpace(clean)}}
+	title := strings.TrimSuffix(path.Base(file.RelPath), path.Ext(file.RelPath))
+	if isMarkdown {
+		sections = splitSections(clean)
+		if heading := firstHeading(clean); heading != "" {
+			title = heading
+		}
+	}
+
+	docID := source.ID + "/" + file.RelPath
+	sections = storedSections(sections)
+	chunks := chunkInputs(docID, chunkSections(sections, chunkSize, overlap))
+
+	return DocumentInput{
+		ID:          docID,
+		PageID:      file.RelPath,
+		SourceID:    source.ID,
+		SourceType:  source.Type,
+		Title:       title,
+		LocalPath:   file.RelPath,
+		ModifiedAt:  modifiedAtOf(file),
+		ContentHash: ContentHash(clean),
+		BlobSHA:     file.BlobSHA,
+		Chunks:      chunks,
+		Content:     clean,
+		Sections:    sectionInputs(sections),
+	}, ""
+}
+
+// modifiedAtOf is when a file was last changed, as a revision time. A repository blob carries
+// none, so its documents leave the field empty rather than claim an epoch.
+func modifiedAtOf(file sourceFile) string {
+	if file.ModTime.IsZero() {
+		return ""
+	}
+
+	return file.ModTime.UTC().Format(time.RFC3339)
 }
 
 // isItemFailure tells a file the extractor could not read as a whole item from one that is
@@ -417,27 +500,30 @@ type extractedOutcome struct {
 
 // loadExtracted reads one document format through its extractor. A file the extractor cannot
 // read, and one that cannot be opened or read at all, are properties of that file and are
-// reported through the outcome; an error is returned only when the run was cancelled.
-func loadExtracted(ctx context.Context, root *local.Root, source Source, file sourceFile, extractor extract.Extractor, chunkSize int, overlap int, opts LoadOptions) (DocumentInput, extractedOutcome, error) {
+// reported through the outcome; an error is returned when the run was cancelled or when the
+// source itself failed.
+func loadExtracted(ctx context.Context, items itemReader, source Source, file sourceFile, extractor extract.Extractor, chunkSize int, overlap int, opts LoadOptions) (DocumentInput, extractedOutcome, error) {
 	docID := source.ID + "/" + file.RelPath
-	modifiedAt := file.ModTime.UTC().Format(time.RFC3339)
+	modifiedAt := modifiedAtOf(file)
 
 	// A file the store already holds at this modification time is not read again: for a
 	// PDF that is the difference between an index run that costs nothing and one that
 	// extracts every document every time.
-	if opts.Unchanged != nil && opts.Unchanged(docID, modifiedAt) {
+	if opts.Unchanged != nil && modifiedAt != "" && opts.Unchanged(docID, modifiedAt) {
 		return DocumentInput{
 			ID: docID, PageID: file.RelPath, SourceID: source.ID, SourceType: source.Type,
-			LocalPath: file.RelPath, ModifiedAt: modifiedAt, Unchanged: true,
+			LocalPath: file.RelPath, ModifiedAt: modifiedAt, BlobSHA: file.BlobSHA, Unchanged: true,
 		}, extractedOutcome{}, nil
 	}
 
-	handle, size, err := root.Open(file.RelPath, extractor.MaxSize())
+	handle, size, err := items.Open(file.RelPath, extractor.MaxSize())
 	switch {
-	case errors.Is(err, local.ErrTooLarge):
+	case errors.Is(err, acquire.ErrTooLarge):
 		return DocumentInput{}, extractedOutcome{reason: extract.ReasonTooLarge}, nil
 	case errors.Is(err, local.ErrNotRegular):
 		return DocumentInput{}, extractedOutcome{reason: extract.ReasonNotText}, nil
+	case acquire.IsSourceError(err):
+		return DocumentInput{}, extractedOutcome{}, err
 	case ctx.Err() != nil:
 		return DocumentInput{}, extractedOutcome{}, ctx.Err()
 	case err != nil:
@@ -494,6 +580,7 @@ func loadExtracted(ctx context.Context, root *local.Root, source Source, file so
 		LocalPath:   file.RelPath,
 		ModifiedAt:  modifiedAt,
 		ContentHash: sectionsHash(sections),
+		BlobSHA:     file.BlobSHA,
 		Chunks:      chunks,
 		Content:     joinSections(stored),
 		Sections:    sectionInputs(stored),

@@ -34,3 +34,7 @@ require (
 	modernc.org/memory v1.11.0 // indirect
 	modernc.org/sqlite v1.55.0 // indirect
 )
+
+// Local development only while the github connector is unreleased: remove this before the
+// change goes up for review, and pin the tagged module instead.
+replace github.com/gkoos/eris-connectors => ../eris-connectors

@@ -106,7 +106,7 @@ func (a *App) runIndex(args []string) int {
 	progress := fs.Bool("progress", false, "Write one JSON progress event per line to stderr while indexing")
 	skipEmbeddings := fs.Bool("skip-embeddings", false, "Store no embeddings and leave the vector channel empty")
 	var sourceSpecs, onlyIDs stringListFlag
-	fs.Var(&sourceSpecs, "source", "Source to index as id=path or id:type=path (type file, folder or confluence2md, detected when omitted for a new source); repeatable. Replaces the folder argument and the sources in the configuration file")
+	fs.Var(&sourceSpecs, "source", "Source to index as id=path, id:type=path (type file, folder or confluence2md, detected when omitted for a new source) or id:github=owner/name@branch; repeatable. Replaces the folder argument and the sources in the configuration file")
 	fs.Var(&onlyIDs, "only", "Refresh only the configured source with this id; repeatable. Implies --scoped, and an id the configuration does not list is an error")
 	attemptID := fs.String("attempt-id", "", "Caller's id for this attempt, stored with each source's committed result (defaults to the run id)")
 	removeSource := fs.String("remove-source", "", "Remove every document of one source id from the index and exit; needs --db or db.path")
@@ -238,6 +238,12 @@ func (a *App) runIndex(args []string) int {
 			}
 		}
 		for _, source := range indexResp.Sources {
+			if source.CommitSHA != "" {
+				fmt.Printf("  source %s: commit %s\n", source.ID, source.CommitSHA)
+			}
+			if source.FailedFiles > 0 {
+				fmt.Printf("  source %s: %d items could not be read and were removed from the index\n", source.ID, source.FailedFiles)
+			}
 			if source.SkippedFiles > 0 {
 				fmt.Printf("  source %s: %d files skipped (%s)\n", source.ID, source.SkippedFiles, skipReasonText(source.SkipReasons))
 			}
@@ -997,11 +1003,11 @@ func reindexHint(sources []indexer.Source, dbPath, configPath string) string {
 	switch {
 	case len(sources) == 0:
 		parts = append(parts, "<folder>")
-	case len(sources) == 1 && sources[0].ID == indexer.DefaultSourceID:
+	case len(sources) == 1 && sources[0].ID == indexer.DefaultSourceID && sources[0].Folder != "":
 		parts = append(parts, shellQuote(sources[0].Folder))
 	default:
 		for _, source := range sources {
-			parts = append(parts, "--source", shellQuote(source.ID+"="+source.Folder))
+			parts = append(parts, "--source", shellQuote(sourceSpec(source)))
 		}
 	}
 	parts = append(parts, "--db", shellQuote(dbPath))
@@ -1011,6 +1017,16 @@ func reindexHint(sources []indexer.Source, dbPath, configPath string) string {
 	}
 
 	return strings.Join(parts, " ")
+}
+
+// sourceSpec renders one source the way the --source flag takes it, so a hint repeats the
+// source exactly: a github source carries a repository and branch instead of a folder.
+func sourceSpec(source indexer.Source) string {
+	if source.Type == indexer.TypeGitHub {
+		return source.ID + ":" + indexer.TypeGitHub + "=" + source.Repository + "@" + source.Branch
+	}
+
+	return source.ID + "=" + source.Folder
 }
 
 // indexHint is the recovery command after an index run found the corpus stale. A scoped
@@ -1230,6 +1246,13 @@ func sourceResultsJSON(results []service.SourceResult) []map[string]any {
 			"pageCount":    result.PageCount,
 			"checkedFiles": result.CheckedFiles,
 		}
+		if result.Repository != "" {
+			entry["repository"] = result.Repository
+			entry["branch"] = result.Branch
+		}
+		if result.CommitSHA != "" {
+			entry["commitSha"] = result.CommitSHA
+		}
 		if result.Outcome != "" {
 			entry["attemptId"] = result.AttemptID
 			entry["completedAt"] = result.CompletedAt
@@ -1241,6 +1264,9 @@ func sourceResultsJSON(results []service.SourceResult) []map[string]any {
 		}
 		if result.UnreadableFiles > 0 {
 			entry["unreadableFiles"] = result.UnreadableFiles
+		}
+		if result.FailedFiles > 0 {
+			entry["failedFiles"] = result.FailedFiles
 		}
 		if len(result.SkipReasons) > 0 {
 			entry["skipReasons"] = result.SkipReasons
@@ -1327,6 +1353,11 @@ func (a *App) printUsage(out *os.File) {
 	_, _ = fmt.Fprintln(out, "alpha, top_k, candidate_k, expand and the priors; a flag you pass still wins.")
 	_, _ = fmt.Fprintln(out)
 	_, _ = fmt.Fprintln(out, "Indexing defaults to incremental mode; use --rebuild for full rebuild.")
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintln(out, "A github source is indexed from the repository API, with no clone and no git executable:")
+	_, _ = fmt.Fprintln(out, "  eris index --source docs:github=owner/name@main --db index.db")
+	_, _ = fmt.Fprintln(out, "  The token, when one is needed, is read from GITHUB_TOKEN. ERIS_GITHUB_API_URL points")
+	_, _ = fmt.Fprintln(out, "  the client at a GitHub Enterprise host.")
 	_, _ = fmt.Fprintln(out)
 	_, _ = fmt.Fprintln(out, "Embedding flags, accepted by index and query:")
 	_, _ = fmt.Fprintln(out, "  --embedding <id>             provider id, or \"list\" to enumerate providers")

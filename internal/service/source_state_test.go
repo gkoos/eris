@@ -14,7 +14,6 @@ import (
 func TestIndexRefusesTypesThisBuildCannotIndex(t *testing.T) {
 	sources := map[string]indexer.Source{
 		indexer.TypeConfluence: {ID: "x", Type: indexer.TypeConfluence, Seeds: []string{"https://e.test"}},
-		indexer.TypeGitHub:     {ID: "x", Type: indexer.TypeGitHub, Repository: "o/r", Branch: "main"},
 	}
 	for kind, source := range sources {
 		t.Run(kind, func(t *testing.T) {

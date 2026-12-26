@@ -958,6 +958,35 @@ WHERE d.id = ?`, documentID).Scan(&stored, &partial, &chunks)
 	if err != nil || stored != modifiedAt || chunks == 0 || partial {
 		return false
 	}
+
+	return documentVectorsComplete(ctx, database, documentID, chunks, embeddingName)
+}
+
+// DocumentCurrentBlob reports whether the store holds a github document at this blob id, with
+// chunks, and, when an embedding identity is named, with a vector of that identity for every
+// chunk. A document that was indexed in part still counts as current: the warning alone is
+// no reason to download it again, and its content is not read either way.
+func DocumentCurrentBlob(ctx context.Context, database *sql.DB, documentID string, blobSHA string, embeddingName string) bool {
+	if database == nil || strings.TrimSpace(blobSHA) == "" {
+		return false
+	}
+
+	var stored string
+	var chunks int
+	err := database.QueryRowContext(ctx, `
+SELECT d.blob_sha, (SELECT COUNT(*) FROM chunks WHERE document_id = d.id)
+FROM documents d
+WHERE d.id = ?`, documentID).Scan(&stored, &chunks)
+	if err != nil || stored != blobSHA || chunks == 0 {
+		return false
+	}
+
+	return documentVectorsComplete(ctx, database, documentID, chunks, embeddingName)
+}
+
+// documentVectorsComplete reports whether every chunk of a document carries a vector of the
+// named identity. No identity means no vectors are expected.
+func documentVectorsComplete(ctx context.Context, database *sql.DB, documentID string, chunks int, embeddingName string) bool {
 	if strings.TrimSpace(embeddingName) == "" {
 		return true
 	}

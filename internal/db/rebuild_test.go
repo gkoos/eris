@@ -70,6 +70,55 @@ func TestCopyRetainedDocumentsCopiesNothingFromAMissingOrForeignIndex(t *testing
 	}
 }
 
+func TestReplaceDatabaseKeepsCommittedRowsWhenTheSwapFails(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	livePath, staged := filepath.Join(dir, "index.db"), filepath.Join(dir, "index.db.rebuild")
+
+	live, err := Open(livePath)
+	if err != nil {
+		t.Fatalf("open live: %v", err)
+	}
+	defer func() { _ = live.Close() }()
+	if err := Migrate(ctx, live); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	doc, chunks := documentWithSections("docs/a.md", "docs", "alpha")
+	if _, _, err := UpsertDocumentWithChunks(ctx, live, doc, chunks, ""); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	// The staged file has a write-ahead log with content, so the swap is refused after the
+	// live index was checkpointed and before anything was deleted.
+	for name, content := range map[string]string{staged: "new", staged + "-wal": "unwritten"} {
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	if err := ReplaceDatabase(livePath, staged); err == nil {
+		t.Fatal("swap with unwritten staged changes succeeded, want an error")
+	}
+
+	// Only the main file is read: the committed row must be in it, not just in the log.
+	main, err := os.ReadFile(livePath)
+	if err != nil {
+		t.Fatalf("read main file: %v", err)
+	}
+	copyPath := filepath.Join(t.TempDir(), "copy.db")
+	if err := os.WriteFile(copyPath, main, 0o644); err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+	copied, err := Open(copyPath)
+	if err != nil {
+		t.Fatalf("open copy: %v", err)
+	}
+	defer func() { _ = copied.Close() }()
+	var count int
+	if err := copied.QueryRow(`SELECT COUNT(*) FROM documents`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("documents in the main file = %d, %v, want the committed row", count, err)
+	}
+}
+
 func TestReplaceDatabaseSwapsFilesAndRemovesStaleSidecars(t *testing.T) {
 	dir := t.TempDir()
 	live, staged := filepath.Join(dir, "index.db"), filepath.Join(dir, "index.db.rebuild")

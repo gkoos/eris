@@ -114,6 +114,39 @@ func CopyRetainedDocuments(ctx context.Context, dst *sql.DB, livePath string, id
 	return copied, nil
 }
 
+// checkpointLive moves every committed row of the live index out of its write-ahead log
+// into the main file. It returns nil for an index SQLite cannot read as a database, and an
+// error for anything else that stops the checkpoint, such as a permission or I/O failure.
+func checkpointLive(path string) error {
+	live, err := Open(path)
+	if err != nil {
+		if isUnreadableDatabase(err) {
+			return nil
+		}
+		return err
+	}
+	defer func() { _ = live.Close() }()
+
+	var busy, logFrames, checkpointed int
+	if err := live.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+		if isUnreadableDatabase(err) {
+			return nil
+		}
+		return err
+	}
+	if busy != 0 {
+		return fmt.Errorf("another connection blocked the checkpoint")
+	}
+
+	return nil
+}
+
+func isUnreadableDatabase(err error) bool {
+	message := err.Error()
+
+	return strings.Contains(message, "not a database") || strings.Contains(message, "malformed")
+}
+
 func execCount(ctx context.Context, tx *sql.Tx, query string) (int, error) {
 	result, err := tx.ExecContext(ctx, query)
 	if err != nil {
@@ -125,11 +158,12 @@ func execCount(ctx context.Context, tx *sql.Tx, query string) (int, error) {
 }
 
 // ReplaceDatabase makes the staged database the live one. Both must be closed and the
-// caller must hold the exclusive index lock. The live index is checkpointed first, so a
-// crash before the rename leaves the old file complete without its write-ahead log; that
-// is best effort, because an unreadable live index has nothing worth saving. The live
-// sidecars are then removed, since a log left beside the new file could replay old pages
-// into it, and the staged file takes its place in a single rename.
+// caller must hold the exclusive index lock. The live index is checkpointed first, and the
+// swap is refused if that does not complete: committed rows can exist only in the
+// write-ahead log, and deleting it would lose them if the swap then failed. An index that
+// SQLite reports as not a database or malformed has nothing worth saving and is replaced
+// anyway. The live sidecars are then removed, since a log left beside the new file could
+// replay old pages into it, and the staged file takes its place in a single rename.
 func ReplaceDatabase(livePath string, stagedPath string) error {
 	absLive, err := filepath.Abs(strings.TrimSpace(livePath))
 	if err != nil {
@@ -137,9 +171,8 @@ func ReplaceDatabase(livePath string, stagedPath string) error {
 	}
 
 	if _, err := os.Stat(absLive); err == nil {
-		if live, err := Open(absLive); err == nil {
-			_, _ = live.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
-			_ = live.Close()
+		if err := checkpointLive(absLive); err != nil {
+			return fmt.Errorf("checkpoint live index: %w", err)
 		}
 	}
 

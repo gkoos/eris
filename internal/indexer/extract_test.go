@@ -181,13 +181,24 @@ func TestLoadFilesListsFailedItemsAsRetainedAndExcludedOnesNot(t *testing.T) {
 	}
 }
 
-func TestLoadFilesFailsWhenEveryDocumentIsSkipped(t *testing.T) {
+func TestLoadFilesFailsWhenNothingIsReadableAndNothingIsRetained(t *testing.T) {
+	registerStub(t, 1<<20)
+	root := t.TempDir()
+	writeSourceFile(t, root, "empty.stub", "")
+
+	if _, err := loadStubSource(t, root, LoadOptions{}); err == nil || !strings.Contains(err.Error(), "no indexable files") {
+		t.Fatalf("err = %v, want a folder with nothing readable rejected", err)
+	}
+}
+
+func TestLoadFilesRetainsASourceWhoseOnlyItemFailed(t *testing.T) {
 	registerStub(t, 1<<20)
 	root := t.TempDir()
 	writeSourceFile(t, root, "locked.stub", "ENCRYPTED")
 
-	if _, err := loadStubSource(t, root, LoadOptions{}); err == nil || !strings.Contains(err.Error(), "no indexable files") {
-		t.Fatalf("err = %v, want a folder with nothing readable rejected as before", err)
+	corpus, err := loadStubSource(t, root, LoadOptions{})
+	if err != nil || len(corpus.Documents) != 0 || len(corpus.Retained) != 1 {
+		t.Fatalf("corpus = %+v, %v, want no documents and the failed item retained", corpus, err)
 	}
 }
 

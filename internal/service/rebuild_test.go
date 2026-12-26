@@ -127,6 +127,29 @@ func TestRebuildKeepsAnUnreadableItemAndDropsARemovedOne(t *testing.T) {
 	assertNoRebuildLeftovers(t, dbPath)
 }
 
+func TestRebuildKeepsASourceWhoseOnlyItemIsUnreadable(t *testing.T) {
+	registerStubFormat(t)
+	ctx := context.Background()
+	root := writeNotesFolder(t, map[string]string{"only.stub": "Page 1|alpha words"})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	provider := embeddingtest.New(8)
+	if _, err := Index(ctx, IndexRequest{Sources: docSources(root), DBPath: dbPath, Provider: provider}); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+
+	writeFile(t, filepath.Join(root, "only.stub"), "ENCRYPTED")
+	resp, err := Index(ctx, IndexRequest{Sources: docSources(root), DBPath: dbPath, Provider: provider, Rebuild: true})
+	if err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	if resp.Sources[0].UnreadableFiles != 1 || resp.Sources[0].Outcome != db.OutcomeSuccessWithWarnings {
+		t.Fatalf("source = %+v, want the unreadable item reported as a warning", resp.Sources[0])
+	}
+	if countResults(t, dbPath, "alpha") != 1 || countRows(t, dbPath, "embeddings") != 1 {
+		t.Fatal("the only document must keep its text and vector")
+	}
+}
+
 func TestRebuildReembedsAKeptItemUnderANewIdentity(t *testing.T) {
 	registerStubFormat(t)
 	ctx := context.Background()

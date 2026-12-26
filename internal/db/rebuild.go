@@ -60,12 +60,21 @@ func CopyRetainedDocuments(ctx context.Context, dst *sql.DB, livePath string, id
 	defer func() { _ = conn.Close() }()
 
 	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS live`, absPath); err != nil {
-		return 0, nil
+		if isUnreadableDatabase(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("attach live index: %w", err)
 	}
 	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `DETACH DATABASE live`) }()
 
 	var version int
-	if err := conn.QueryRowContext(ctx, `PRAGMA live.user_version`).Scan(&version); err != nil || version != schemaVersion {
+	if err := conn.QueryRowContext(ctx, `PRAGMA live.user_version`).Scan(&version); err != nil {
+		if isUnreadableDatabase(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("read live index version: %w", err)
+	}
+	if version != schemaVersion {
 		return 0, nil
 	}
 

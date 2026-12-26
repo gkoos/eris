@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.0](https://github.com/gkoos/eris/compare/v1.6.0...v1.7.0) (2026-12-26)
+
+
+### Features
+
+* add scoped index refresh ([#89](https://github.com/gkoos/eris/issues/89)) ([8bd4405](https://github.com/gkoos/eris/commit/8bd4405df4026c499588d09c0820bd26d61e1ceb))
+* add source types and per-source state ([#92](https://github.com/gkoos/eris/issues/92)) ([bcbfe6a](https://github.com/gkoos/eris/commit/bcbfe6a30b44c3df647d32cbc4a3392aa5e628b1))
+* publish index runs atomically ([#91](https://github.com/gkoos/eris/issues/91)) ([ac5c192](https://github.com/gkoos/eris/commit/ac5c19237581e572649c84de873b8f937fa07e1c))
+* rebuild into a replacement index and keep unreadable items ([#93](https://github.com/gkoos/eris/issues/93)) ([e7dd879](https://github.com/gkoos/eris/commit/e7dd879a18f3a9235fae6d9c55227455f7d2207d))
+
 ## [1.6.0](https://github.com/gkoos/eris/compare/v1.5.0...v1.6.0) (2026-12-17)
 
 

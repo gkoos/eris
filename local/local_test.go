@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -179,6 +181,57 @@ func TestScanRecordsAGapWhenADirectoryVanishesDuringTheWalk(t *testing.T) {
 	}
 }
 
+func TestScanFollowsARootGivenAsALink(t *testing.T) {
+	target := t.TempDir()
+	write(t, target, "a.md", "a")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	listing, err := Scan(context.Background(), link, Options{Match: markdownOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(listing); !slices.Equal(got, []string{"a.md"}) {
+		t.Fatalf("keys = %v", got)
+	}
+}
+
+func TestScanRefusesAnExcludedRoot(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "a.md", "a")
+
+	if _, err := Scan(context.Background(), root, Options{Exclude: []string{root}}); !acquire.IsSourceError(err) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestScanReportsASourceErrorWhenTheRootVanishesDuringTheWalk(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows serves entry info from the directory read, so the vanish is not observable during the walk")
+	}
+
+	root := t.TempDir()
+	write(t, root, "a.md", "a")
+	write(t, root, "b.md", "b")
+
+	match := func(name string) (int64, bool) {
+		if name == "a.md" {
+			if err := os.RemoveAll(root); err != nil {
+				t.Error(err)
+			}
+		}
+
+		return 0, true
+	}
+
+	_, err := Scan(context.Background(), root, Options{Match: match})
+	if !acquire.IsSourceError(err) || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestScanStopsOnACancelledContext(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "a.md", "a")
@@ -209,6 +262,17 @@ func TestReadFileReturnsContentByKey(t *testing.T) {
 	root := openRoot(t, dir)
 
 	data, err := root.ReadFile("a/page.md", 0)
+	if err != nil || string(data) != "hello" {
+		t.Fatalf("data = %q, err = %v", data, err)
+	}
+}
+
+func TestReadFileHonoursTheLargestLimit(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.md", "hello")
+	root := openRoot(t, dir)
+
+	data, err := root.ReadFile("a.md", math.MaxInt64)
 	if err != nil || string(data) != "hello" {
 		t.Fatalf("data = %q, err = %v", data, err)
 	}

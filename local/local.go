@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -46,6 +47,13 @@ func Scan(ctx context.Context, root string, opts Options) (acquire.Listing, erro
 		return acquire.Listing{}, &acquire.SourceError{Root: root, Err: err}
 	}
 
+	// WalkDir does not descend a link at its root, so a root given as a link to a
+	// directory must be resolved first or it would scan as empty and complete.
+	absRoot, err = filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return acquire.Listing{}, &acquire.SourceError{Root: root, Err: err}
+	}
+
 	info, err := os.Stat(absRoot)
 	switch {
 	case err != nil:
@@ -56,7 +64,11 @@ func Scan(ctx context.Context, root string, opts Options) (acquire.Listing, erro
 
 	excluded := make([]string, 0, len(opts.Exclude))
 	for _, path := range opts.Exclude {
-		excluded = append(excluded, filepath.Clean(path))
+		resolved := resolveExclude(path)
+		if sameFilePath(resolved, absRoot) {
+			return acquire.Listing{}, &acquire.SourceError{Root: absRoot, Err: errors.New("the root is excluded")}
+		}
+		excluded = append(excluded, resolved)
 	}
 
 	listing := acquire.Listing{Skipped: map[acquire.SkipReason]int{}}
@@ -128,11 +140,30 @@ func Scan(ctx context.Context, root string, opts Options) (acquire.Listing, erro
 	if walkErr != nil {
 		return acquire.Listing{}, &acquire.SourceError{Root: absRoot, Err: walkErr}
 	}
+	if len(listing.Gaps) > 0 {
+		// A root that disappears after its children were listed surfaces as gaps at the
+		// children, so confirm it is still there before accepting a partial listing.
+		if _, err := os.Stat(absRoot); err != nil {
+			return acquire.Listing{}, &acquire.SourceError{Root: absRoot, Err: err}
+		}
+	}
 
 	sort.Slice(listing.Items, func(i, j int) bool { return listing.Items[i].Key < listing.Items[j].Key })
 	sort.Strings(listing.Gaps)
 
 	return listing, nil
+}
+
+// resolveExclude makes an excluded path comparable with the resolved root: the directory
+// part is resolved through links, and the file itself need not exist, as with a database
+// that has not been created yet.
+func resolveExclude(path string) string {
+	path = filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		return filepath.Join(resolved, filepath.Base(path))
+	}
+
+	return path
 }
 
 func skipEntry(entry fs.DirEntry) error {
@@ -212,11 +243,12 @@ func (r *Root) Close() error { return r.root.Close() }
 // *acquire.ItemError, and errors.Is(err, fs.ErrNotExist) tells a vanished file from an
 // unreadable one.
 func (r *Root) ReadFile(key string, maxSize int64) ([]byte, error) {
-	if !fs.ValidPath(key) || key == "." {
+	local, err := filepath.Localize(key)
+	if err != nil || key == "." {
 		return nil, &acquire.ItemError{Key: key, Err: ErrBadKey}
 	}
 
-	file, err := r.root.Open(filepath.FromSlash(key))
+	file, err := r.root.Open(local)
 	if err != nil {
 		return nil, &acquire.ItemError{Key: key, Err: err}
 	}
@@ -244,7 +276,7 @@ func (r *Root) ReadFile(key string, maxSize int64) ([]byte, error) {
 // readAll reads the whole file, and stops a file that grew past maxSize since it was
 // measured.
 func readAll(file io.Reader, maxSize int64) ([]byte, error) {
-	if maxSize <= 0 {
+	if maxSize <= 0 || maxSize == math.MaxInt64 {
 		return io.ReadAll(file)
 	}
 

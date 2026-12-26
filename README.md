@@ -10,6 +10,7 @@ registers the bundled packages.
 | Package | Purpose |
 |---|---|
 | `acquire` | Shared types: items, listings, skip reasons, and source-wide versus item-level errors |
+| `local` | Lists the files below a directory and reads them back through a root they cannot leave |
 
 ## Deletion
 

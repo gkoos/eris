@@ -73,12 +73,19 @@ type SourceWeight struct {
 	Weight float64 `mapstructure:"weight"`
 }
 
-// Source is one folder of crawler output to index.
+// Source is one source to index. Which fields apply depends on its type: a local path for
+// file, folder and confluence2md, a repository and branch for github, and crawl seeds for
+// confluence. Credentials never belong here.
 type Source struct {
 	ID string `mapstructure:"id"`
-	// Type defaults to confluence.
-	Type string `mapstructure:"type"`
-	Path string `mapstructure:"path"`
+	// Type is one of file, folder, confluence2md, confluence and github. A source
+	// without one gets its type detected from its path when it is new, and keeps the type
+	// the index already holds for it otherwise.
+	Type       string   `mapstructure:"type"`
+	Path       string   `mapstructure:"path"`
+	Repository string   `mapstructure:"repository"`
+	Branch     string   `mapstructure:"branch"`
+	Seeds      []string `mapstructure:"seeds"`
 }
 
 // DB holds index storage settings.

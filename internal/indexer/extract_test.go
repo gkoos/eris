@@ -73,7 +73,7 @@ func registerStub(t *testing.T, max int64) *int {
 func loadStubSource(t *testing.T, root string, opts LoadOptions) (Corpus, error) {
 	t.Helper()
 
-	return LoadSourceWith(context.Background(), Source{ID: "docs", Type: TypeFiles, Folder: root}, 0, 0, opts)
+	return LoadSourceWith(context.Background(), Source{ID: "docs", Type: TypeFolder, Folder: root}, 0, 0, opts)
 }
 
 func documentByPath(t *testing.T, corpus Corpus, rel string) DocumentInput {
@@ -104,7 +104,7 @@ func TestLoadFilesReadsRegisteredDocumentTypes(t *testing.T) {
 	}
 
 	doc := documentByPath(t, corpus, "sub/report.stub")
-	if doc.ID != "docs/sub/report.stub" || doc.PageID != "sub/report.stub" || doc.SourceID != "docs" || doc.SourceType != TypeFiles {
+	if doc.ID != "docs/sub/report.stub" || doc.PageID != "sub/report.stub" || doc.SourceID != "docs" || doc.SourceType != TypeFolder {
 		t.Fatalf("identity = %+v, want the id to follow the path like any files document", doc)
 	}
 	if doc.Title != "report" || doc.ModifiedAt == "" || doc.Unchanged {
@@ -334,7 +334,7 @@ func TestLoadFilesStopsWhenTheRunIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := LoadSourceWith(ctx, Source{ID: "docs", Type: TypeFiles, Folder: root}, 0, 0, LoadOptions{})
+	_, err := LoadSourceWith(ctx, Source{ID: "docs", Type: TypeFolder, Folder: root}, 0, 0, LoadOptions{})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want the cancellation returned and not turned into a skipped file", err)
 	}

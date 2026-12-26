@@ -180,63 +180,6 @@ func TestDocumentMetadataCoverageCountsStoredValues(t *testing.T) {
 	}
 }
 
-func TestLatestCorpusSnapshotReportsTheNewestRun(t *testing.T) {
-	database := newTestDatabase(t)
-	ctx := context.Background()
-
-	snapshot, err := LatestCorpusSnapshot(ctx, database)
-	if err != nil {
-		t.Fatalf("latest snapshot: %v", err)
-	}
-	if snapshot != nil {
-		t.Fatalf("snapshot = %+v, want nil before any run records one", snapshot)
-	}
-
-	first, err := BeginRun(ctx, database, "rebuild")
-	if err != nil {
-		t.Fatalf("begin first run: %v", err)
-	}
-	if err := RecordCorpusSnapshot(ctx, database, first.ID, CorpusSnapshot{
-		StartedAt: "2026-05-01T10:00:00Z", PageCount: 3, Mode: "full",
-	}); err != nil {
-		t.Fatalf("record first snapshot: %v", err)
-	}
-	if err := CompleteRun(ctx, database, first.ID); err != nil {
-		t.Fatalf("complete first run: %v", err)
-	}
-
-	second, err := BeginRun(ctx, database, "incremental")
-	if err != nil {
-		t.Fatalf("begin second run: %v", err)
-	}
-	if err := RecordCorpusSnapshot(ctx, database, second.ID, CorpusSnapshot{
-		StartedAt:   "2026-06-01T10:00:00Z",
-		CompletedAt: "2026-06-01T10:05:00Z",
-		PageCount:   5,
-		SeedCount:   2,
-		Mode:        "updates",
-	}); err != nil {
-		t.Fatalf("record second snapshot: %v", err)
-	}
-	if err := CompleteRun(ctx, database, second.ID); err != nil {
-		t.Fatalf("complete second run: %v", err)
-	}
-
-	latest, err := LatestCorpusSnapshot(ctx, database)
-	if err != nil {
-		t.Fatalf("latest snapshot: %v", err)
-	}
-	if latest == nil {
-		t.Fatal("expected the most recent snapshot")
-	}
-	if latest.RunID != second.ID || latest.PageCount != 5 || latest.Mode != "updates" {
-		t.Fatalf("snapshot = %+v, want the second run's crawl", latest)
-	}
-	if latest.IndexedAt == "" {
-		t.Fatal("IndexedAt must report when the run started, so staleness is comparable")
-	}
-}
-
 func TestFilterClausesIgnoresBlankValues(t *testing.T) {
 	where, args := filterClauses(SearchFilters{SpaceKey: "  ", Spaces: []string{"", " "}, Author: " ", Host: "\t"})
 

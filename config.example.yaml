@@ -22,18 +22,20 @@ db:
   path: ""
 
 # Folders to build one index from, each under its own id. A folder with a metadata.json
-# is crawler output (type confluence); any other folder is read as plain Markdown and
-# text files (type files). The type is detected when omitted. Document
+# is crawler output (type confluence2md); any other folder is read as plain Markdown and
+# text files (type folder). The type is detected when omitted. Other types (file,
+# confluence with seeds, github with repository and branch) are validated but not
+# indexed by this build yet. Document
 # ids are prefixed with the source id, so two sources can hold pages with the same
 # key. A folder argument or --source flags replace this list for one run.
 # sources:
 #   - id: engineering
-#     type: confluence
+#     type: confluence2md
 #     path: ./exports/engineering
 #   - id: support
 #     path: ./exports/support
 #   - id: notes
-#     type: files
+#     type: folder
 #     path: ./my-notes
 
 embedding:

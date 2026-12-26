@@ -97,7 +97,7 @@ func TestTheCommandIndexesEveryOfficeFormat(t *testing.T) {
 		if exit != 0 || json.Unmarshal([]byte(out), &found) != nil {
 			t.Fatalf("query %q exit = %d, output:\n%s", word, exit, out)
 		}
-		if len(found.Results) == 0 || found.Results[0].DocumentID != want || found.Results[0].SourceType != "files" {
+		if len(found.Results) == 0 || found.Results[0].DocumentID != want || found.Results[0].SourceType != "folder" {
 			t.Fatalf("query %q results = %+v, want %s first", word, found.Results, want)
 		}
 	}

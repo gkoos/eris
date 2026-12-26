@@ -186,33 +186,35 @@ func TestScopedRunOnAnEmptyIndexMayEmbed(t *testing.T) {
 	}
 }
 
-func TestScopedFilesRefreshWithoutAnySnapshotStillRecordsOne(t *testing.T) {
+func TestScopedFolderRefreshRecordsStateButNoCrawlSnapshot(t *testing.T) {
 	notes := writeNotesFolder(t, map[string]string{"a.md": "# A\n\nbody"})
 	other := writeNotesFolder(t, map[string]string{"b.md": "# B\n\nbody"})
-	sources := []indexer.Source{{ID: "notes", Type: indexer.TypeFiles, Folder: notes}, {ID: "other", Type: indexer.TypeFiles, Folder: other}}
+	sources := []indexer.Source{{ID: "notes", Type: indexer.TypeFolder, Folder: notes}, {ID: "other", Type: indexer.TypeFolder, Folder: other}}
 	dbPath := filepath.Join(t.TempDir(), "index.db")
 	if _, err := Index(context.Background(), IndexRequest{Sources: sources, DBPath: dbPath}); err != nil {
 		t.Fatalf("seed index: %v", err)
-	}
-	database, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer func() { _ = database.Close() }()
-	if _, err := database.ExecContext(context.Background(), `DELETE FROM corpus_snapshot`); err != nil {
-		t.Fatalf("clear snapshots: %v", err)
 	}
 
 	resp, err := Index(context.Background(), IndexRequest{Sources: sources[:1], DBPath: dbPath, Scoped: true})
 	if err != nil {
 		t.Fatalf("scoped index: %v", err)
 	}
-	stored, err := db.LatestCorpusSnapshot(context.Background(), database)
-	if err != nil || stored == nil || stored.RunID != resp.RunID || resp.Corpus.IndexedAt == "" {
-		t.Fatalf("stored = %+v, %v; response = %+v, want a snapshot for this run", stored, err, resp.Corpus)
+	if resp.Corpus != nil {
+		t.Fatalf("corpus = %+v, want none: a folder has no crawl", resp.Corpus)
 	}
-	if stored.PageCount != 2 {
-		t.Fatalf("snapshot page count = %d, want every document in the index", stored.PageCount)
+
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = database.Close() }()
+	touched, err := db.GetSourceState(context.Background(), database, "notes")
+	if err != nil || touched == nil || touched.RunID != resp.RunID {
+		t.Fatalf("state = %+v, %v, want the scoped run's", touched, err)
+	}
+	untouched, err := db.GetSourceState(context.Background(), database, "other")
+	if err != nil || untouched == nil || untouched.RunID == resp.RunID {
+		t.Fatalf("state = %+v, %v, want the earlier run's kept", untouched, err)
 	}
 }
 

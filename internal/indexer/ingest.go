@@ -166,7 +166,7 @@ func LoadSource(source Source, chunkSize int, overlap int) (Corpus, error) {
 // LoadSourceWith is LoadSource with a context, which stops the read of a large folder, and
 // options.
 func LoadSourceWith(ctx context.Context, source Source, chunkSize int, overlap int, opts LoadOptions) (Corpus, error) {
-	if source.Type == TypeFiles {
+	if source.Type == TypeFolder {
 		return loadFiles(ctx, source, chunkSize, overlap, opts)
 	}
 

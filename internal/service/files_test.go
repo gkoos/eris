@@ -45,7 +45,7 @@ func TestFilesAndCrawlerSourcesShareOneIndex(t *testing.T) {
 	if resp.Inserted != 3 || resp.PageCount != 3 {
 		t.Fatalf("inserted = %d, pages = %d, want 3 and 3", resp.Inserted, resp.PageCount)
 	}
-	if resp.Sources[0].Type != indexer.TypeConfluence || resp.Sources[1].Type != indexer.TypeFiles {
+	if resp.Sources[0].Type != indexer.TypeConfluence2md || resp.Sources[1].Type != indexer.TypeFolder {
 		t.Fatalf("types were not detected: %+v", resp.Sources)
 	}
 
@@ -57,7 +57,7 @@ func TestFilesAndCrawlerSourcesShareOneIndex(t *testing.T) {
 	for _, result := range all.Results {
 		types[result.DocumentID] = result.SourceType
 	}
-	if types["wiki/1"] != indexer.TypeConfluence || types["notes/ideas/one.md"] != indexer.TypeFiles || types["notes/todo.txt"] != indexer.TypeFiles {
+	if types["wiki/1"] != indexer.TypeConfluence2md || types["notes/ideas/one.md"] != indexer.TypeFolder || types["notes/todo.txt"] != indexer.TypeFolder {
 		t.Fatalf("source types by document = %v", types)
 	}
 
@@ -130,14 +130,14 @@ func TestFilesSourceDoesNotHideTheCrawlSuccessTime(t *testing.T) {
 	if resp.Corpus.SucceededAt != "2026-01-01T10:05:00Z" || resp.Corpus.CompletedAt != "2026-01-01T10:05:00Z" {
 		t.Fatalf("the files source dragged the crawl times: %+v", resp.Corpus)
 	}
-	if resp.Corpus.PageCount != 2 {
-		t.Fatalf("snapshot page count = %d, want every document counted", resp.Corpus.PageCount)
+	if resp.Corpus.PageCount != 1 {
+		t.Fatalf("snapshot page count = %d, want the crawl source's one document", resp.Corpus.PageCount)
 	}
 }
 
 func TestIndexRejectsAnEmptyFilesSource(t *testing.T) {
 	_, err := Index(context.Background(), IndexRequest{
-		Sources: []indexer.Source{{ID: "notes", Type: indexer.TypeFiles, Folder: t.TempDir()}},
+		Sources: []indexer.Source{{ID: "notes", Type: indexer.TypeFolder, Folder: t.TempDir()}},
 		DBPath:  filepath.Join(t.TempDir(), "index.db"),
 	})
 	if err == nil {

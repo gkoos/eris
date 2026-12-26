@@ -27,6 +27,8 @@ func TestE2EGoldenContracts(t *testing.T) {
 			entry := source.(map[string]any)
 			entry["folder"] = "<input-folder>"
 			entry["metadataPath"] = "<metadata-path>"
+			entry["attemptId"] = "<attempt-id>"
+			entry["completedAt"] = "<completed-at>"
 		}
 		payload["runId"] = "<run-id>"
 	})

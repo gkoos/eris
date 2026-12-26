@@ -16,6 +16,8 @@ func TestResolveIndexSourcesPrecedence(t *testing.T) {
 		name    string
 		folders []string
 		specs   []string
+		only    []string
+		scoped  bool
 		config  []config.Source
 		wantIDs []string
 		wantErr string
@@ -29,11 +31,16 @@ func TestResolveIndexSourcesPrecedence(t *testing.T) {
 		{name: "folder and flags conflict", folders: []string{"docs"}, specs: []string{"a=one"}, wantErr: "not both"},
 		{name: "malformed flag", specs: []string{"nofolder"}, wantErr: "id=folder"},
 		{name: "duplicate ids", specs: []string{"a=one", "a=two"}, wantErr: "more than once"},
+		{name: "only selects a configured source", only: []string{"two"}, config: []config.Source{{ID: "one", Path: "a"}, {ID: "two", Path: "b"}}, scoped: true, wantIDs: []string{"two"}},
+		{name: "only with an unknown id never reaches the working directory", only: []string{"typo"}, config: configured, scoped: true, wantErr: "not a configured source"},
+		{name: "only without configured sources never reaches the working directory", only: []string{"a"}, scoped: true, wantErr: "lists none"},
+		{name: "only conflicts with source flags", only: []string{"from-config"}, specs: []string{"a=one"}, config: configured, wantErr: "cannot be combined"},
+		{name: "a scoped run without sources never reaches the working directory", scoped: true, wantErr: "needs the sources to refresh"},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sources, err := resolveIndexSources(tc.folders, tc.specs, tc.config)
+			sources, err := resolveIndexSources(tc.folders, tc.specs, tc.only, tc.scoped, tc.config)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want one containing %q", err, tc.wantErr)
@@ -97,12 +104,12 @@ func TestIndexHintKeepsAScopedRunScopedAndAsksForACrawlWhenNoneWasRead(t *testin
 		t.Fatalf("unscoped hint = %q, want %q", got, base)
 	}
 
-	crawled := []service.SourceResult{{ID: "a", Type: indexer.TypeConfluence}}
+	crawled := []service.SourceResult{{ID: "a", Type: indexer.TypeConfluence2md}}
 	if got := indexHint(sources, crawled, "idx.db", "", true); got != base+" --scoped" {
 		t.Fatalf("scoped hint with a crawl = %q", got)
 	}
 
-	files := []service.SourceResult{{ID: "a", Type: indexer.TypeFiles}}
+	files := []service.SourceResult{{ID: "a", Type: indexer.TypeFolder}}
 	want := "eris index --source <confluence-id>=<folder> --db idx.db --scoped"
 	if got := indexHint(sources, files, "idx.db", "", true); got != want {
 		t.Fatalf("scoped hint without a crawl = %q, want %q", got, want)

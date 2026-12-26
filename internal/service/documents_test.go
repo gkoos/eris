@@ -62,7 +62,7 @@ func registerStubFormat(t *testing.T) *int {
 }
 
 func docSources(root string) []indexer.Source {
-	return []indexer.Source{{ID: "docs", Type: indexer.TypeFiles, Folder: root}}
+	return []indexer.Source{{ID: "docs", Type: indexer.TypeFolder, Folder: root}}
 }
 
 // setModTime gives a file a distinct modification time. The store keeps whole seconds, so a
@@ -107,7 +107,7 @@ func TestIndexReadsDocumentFormatsAndFindsThemByBreadcrumb(t *testing.T) {
 		}
 	}
 	found, err := Query(ctx, dbPath, query.Request{Text: "glossary", Mode: "lexical", TopK: 5, CandidateK: 10})
-	if err != nil || len(found.Results) != 1 || found.Results[0].DocumentID != "docs/guide.stub" || found.Results[0].SourceType != indexer.TypeFiles || found.Results[0].Title != "guide" {
+	if err != nil || len(found.Results) != 1 || found.Results[0].DocumentID != "docs/guide.stub" || found.Results[0].SourceType != indexer.TypeFolder || found.Results[0].Title != "guide" {
 		t.Fatalf("result = %+v, %v, want the document under its path with the file name as title", found, err)
 	}
 }

@@ -130,35 +130,6 @@ func TestUpsertRewritesWhenTheTextChanges(t *testing.T) {
 	}
 }
 
-func TestRecordCorpusSnapshotUpsertsPerRun(t *testing.T) {
-	database := newTestDatabase(t)
-	ctx := context.Background()
-
-	run, err := BeginRun(ctx, database, "rebuild")
-	if err != nil {
-		t.Fatalf("begin run: %v", err)
-	}
-
-	first := CorpusSnapshot{StartedAt: "2026-05-22T10:00:00Z", PageCount: 3, SeedCount: 1, Mode: "full"}
-	if err := RecordCorpusSnapshot(ctx, database, run.ID, first); err != nil {
-		t.Fatalf("record snapshot: %v", err)
-	}
-
-	second := CorpusSnapshot{StartedAt: "2026-06-01T10:00:00Z", CompletedAt: "2026-06-01T10:05:00Z", PageCount: 5, SeedCount: 2, Mode: "updates"}
-	if err := RecordCorpusSnapshot(ctx, database, run.ID, second); err != nil {
-		t.Fatalf("record second snapshot: %v", err)
-	}
-
-	var rows, pageCount int
-	var mode string
-	if err := database.QueryRowContext(ctx, `SELECT COUNT(*), page_count, crawl_mode FROM corpus_snapshot WHERE run_id = ?`, run.ID).Scan(&rows, &pageCount, &mode); err != nil {
-		t.Fatalf("read snapshot: %v", err)
-	}
-	if rows != 1 || pageCount != 5 || mode != "updates" {
-		t.Fatalf("rows = %d, page count = %d, mode = %q, want one updated row", rows, pageCount, mode)
-	}
-}
-
 // TestUpsertRewritesWhenAHeaderFieldMoves covers the decision that a context header makes
 // necessary: the embedded text can change without the chunk text changing, so a selected
 // metadata value that moved has to invalidate the vectors, while a value the header does

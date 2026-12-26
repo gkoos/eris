@@ -17,8 +17,8 @@ func TestParseSourceSpec(t *testing.T) {
 	}
 
 	// A type may follow the id, so a plain folder can be named explicitly.
-	typed, err := ParseSourceSpec("notes:files=./notes")
-	if err != nil || typed.ID != "notes" || typed.Type != TypeFiles || typed.Folder != "./notes" {
+	typed, err := ParseSourceSpec("notes:folder=./notes")
+	if err != nil || typed.ID != "notes" || typed.Type != TypeFolder || typed.Folder != "./notes" {
 		t.Fatalf("typed spec: %+v, %v", typed, err)
 	}
 
@@ -38,15 +38,23 @@ func TestNormalizeSourcesRejectsBadInput(t *testing.T) {
 		sources []Source
 		want    string
 	}{
-		"empty list":     {nil, "at least one source"},
-		"missing id":     {[]Source{{Folder: "x"}}, "no id"},
-		"slash in id":    {[]Source{{ID: "a/b", Folder: "x"}}, "may only use"},
-		"equals in id":   {[]Source{{ID: "a=b", Folder: "x"}}, "may only use"},
-		"leading dash":   {[]Source{{ID: "-a", Folder: "x"}}, "may only use"},
-		"too long":       {[]Source{{ID: strings.Repeat("a", 65), Folder: "x"}}, "longer than"},
-		"duplicate id":   {[]Source{{ID: "a", Folder: "x"}, {ID: "a", Folder: "y"}}, "more than once"},
-		"unknown type":   {[]Source{{ID: "a", Type: "sharepoint", Folder: "x"}}, "unsupported type"},
-		"missing folder": {[]Source{{ID: "a"}}, "no folder"},
+		"empty list":                {nil, "at least one source"},
+		"missing id":                {[]Source{{Folder: "x"}}, "no id"},
+		"slash in id":               {[]Source{{ID: "a/b", Folder: "x"}}, "may only use"},
+		"equals in id":              {[]Source{{ID: "a=b", Folder: "x"}}, "may only use"},
+		"leading dash":              {[]Source{{ID: "-a", Folder: "x"}}, "may only use"},
+		"too long":                  {[]Source{{ID: strings.Repeat("a", 65), Folder: "x"}}, "longer than"},
+		"duplicate id":              {[]Source{{ID: "a", Folder: "x"}, {ID: "a", Folder: "y"}}, "more than once"},
+		"unknown type":              {[]Source{{ID: "a", Type: "sharepoint", Folder: "x"}}, "unsupported type"},
+		"old files name":            {[]Source{{ID: "a", Type: "files", Folder: "x"}}, "unsupported type"},
+		"missing folder":            {[]Source{{ID: "a"}}, "no type and no path"},
+		"local type without a path": {[]Source{{ID: "a", Type: TypeFolder}}, "no path"},
+		"folder with a repository":  {[]Source{{ID: "a", Type: TypeFolder, Folder: "x", Repository: "o/r"}}, "no repository or branch"},
+		"folder with seeds":         {[]Source{{ID: "a", Type: TypeFolder, Folder: "x", Seeds: []string{"https://x"}}}, "no crawl seeds"},
+		"github with a path":        {[]Source{{ID: "a", Type: TypeGitHub, Folder: "x", Repository: "o/r", Branch: "main"}}, "no local path"},
+		"github without a branch":   {[]Source{{ID: "a", Type: TypeGitHub, Repository: "o/r"}}, "repository and a branch"},
+		"confluence without seeds":  {[]Source{{ID: "a", Type: TypeConfluence}}, "at least one crawl seed"},
+		"confluence with a branch":  {[]Source{{ID: "a", Type: TypeConfluence, Branch: "main", Seeds: []string{"https://x"}}}, "no repository or branch"},
 	}
 
 	for name, tc := range cases {
@@ -59,6 +67,21 @@ func TestNormalizeSourcesRejectsBadInput(t *testing.T) {
 	}
 }
 
+func TestNormalizeSourceIdentitiesInfersNoType(t *testing.T) {
+	crawled := t.TempDir()
+	if err := os.WriteFile(filepath.Join(crawled, MetadataFileName), []byte("{}"), 0o644); err != nil {
+		t.Fatalf("write metadata: %v", err)
+	}
+
+	sources, err := NormalizeSourceIdentities([]Source{{ID: "crawl", Folder: crawled}})
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if sources[0].Type != "" || !filepath.IsAbs(sources[0].Folder) {
+		t.Fatalf("source = %+v, want no inferred type and an absolute folder", sources[0])
+	}
+}
+
 func TestNormalizeSourcesDetectsTheTypeAndAbsolutizesFolders(t *testing.T) {
 	crawled := t.TempDir()
 	if err := os.WriteFile(filepath.Join(crawled, MetadataFileName), []byte("{}"), 0o644); err != nil {
@@ -66,16 +89,22 @@ func TestNormalizeSourcesDetectsTheTypeAndAbsolutizesFolders(t *testing.T) {
 	}
 	notes := t.TempDir()
 
+	file := filepath.Join(notes, "one.md")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
 	sources, err := NormalizeSources([]Source{
 		{ID: "crawl", Folder: crawled},
 		{ID: "notes", Folder: notes},
-		{ID: "forced", Type: TypeFiles, Folder: crawled},
+		{ID: "forced", Type: TypeFolder, Folder: crawled},
+		{ID: "single", Folder: file},
 	})
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
 
-	for i, want := range []string{TypeConfluence, TypeFiles, TypeFiles} {
+	for i, want := range []string{TypeConfluence2md, TypeFolder, TypeFolder, TypeFile} {
 		if sources[i].Type != want {
 			t.Fatalf("source %s type = %q, want %q", sources[i].ID, sources[i].Type, want)
 		}

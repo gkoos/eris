@@ -129,7 +129,7 @@ func readDocument(ctx context.Context, tx *sql.Tx, documentID string, withConten
 		&doc.PageID, &doc.Title, &doc.LocalPath, &doc.SpaceKey, &doc.SourceURL, &doc.CanonicalURL, &doc.Host,
 		&doc.LastModifiedAt, &doc.CreatedAt, &doc.CrawledAt, &doc.Version, &doc.Depth, &doc.ParentID,
 		&doc.CreatedByName, &doc.ModifiedByName, &isSeed, &doc.LinkIn, &doc.LinkOut, &doc.Attachments,
-		&doc.Comments, &doc.SourceID, &doc.SourceType, &doc.ContentHash,
+		&doc.Comments, &doc.SourceID, &doc.SourceType, &doc.BlobSHA, &doc.ContentHash,
 	}
 	if withContent {
 		columns += `, content`

@@ -35,6 +35,11 @@ type IndexRequest struct {
 	Provider embedding.Provider
 	// Embedding configures provider resolution when Provider is nil.
 	Embedding embedding.Options
+	// AttemptID is the caller's id for this attempt, recorded with every source's
+	// committed result. It defaults to the run id and is distinct from it: a caller that
+	// retries after an uncertain outcome reads it back to learn whether the attempt
+	// committed.
+	AttemptID string
 }
 
 // SourceResult is what one source contributed to an index run.
@@ -55,6 +60,12 @@ type SourceResult struct {
 	// UnreadableFiles counts files that could not be read as a whole item. Whatever the
 	// index already holds for them is kept instead of being deleted.
 	UnreadableFiles int
+	// AttemptID, CompletedAt, Outcome and Warnings are the result committed for this source
+	// by the run, read back from what was stored.
+	AttemptID   string
+	CompletedAt string
+	Outcome     string
+	Warnings    []string
 }
 
 type IndexResponse struct {
@@ -91,13 +102,24 @@ type IndexResponse struct {
 }
 
 func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
-	sources, err := indexer.NormalizeSources(req.Sources)
-	if err != nil {
-		return nil, fmt.Errorf("index sources are invalid: %w", err)
-	}
 	dbPath := strings.TrimSpace(req.DBPath)
 	if dbPath == "" {
 		return nil, fmt.Errorf("index requires a non-empty --db path")
+	}
+	// Types are resolved before normalisation infers one: a known source keeps the type it
+	// was committed with, and detection only ever sees a source that is new.
+	resolved, err := resolveCommittedTypes(ctx, dbPath, req.Sources, req.Rebuild)
+	if err != nil {
+		return nil, fmt.Errorf("index sources are invalid: %w", err)
+	}
+	sources, err := indexer.NormalizeSources(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("index sources are invalid: %w", err)
+	}
+	for _, source := range sources {
+		if !indexer.IsIndexableType(source.Type) {
+			return nil, fmt.Errorf("index sources are invalid: source %q has type %q, which this build cannot index yet", source.ID, source.Type)
+		}
 	}
 	if req.Scoped && req.Rebuild {
 		return nil, fmt.Errorf("a scoped run cannot rebuild: a rebuild recreates the whole index")
@@ -205,7 +227,9 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 
 	var documents []indexer.DocumentInput
 	var retainedIDs []string
-	crawls := make([]indexer.CrawlInfo, 0, len(sources))
+	// crawls holds the crawl each exported-crawl source reported, by position in sources.
+	// Only those sources have crawl times, so a plain folder is never given a crawl.
+	crawls := make([]*indexer.CrawlInfo, len(sources))
 	var totalPages, totalChecked int
 	for i, source := range sources {
 		corpus, err := indexer.LoadSourceWith(ctx, source, indexer.DefaultChunkSize, indexer.DefaultChunkOverlap, loadOptions)
@@ -214,10 +238,9 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		}
 		documents = append(documents, corpus.Documents...)
 
-		// Only a crawl has crawl times, so a files source must not drag the combined
-		// last-success time to "unknown".
-		if source.Type == indexer.TypeConfluence {
-			crawls = append(crawls, corpus.Crawl)
+		if source.Type == indexer.TypeConfluence2md {
+			crawl := corpus.Crawl
+			crawls[i] = &crawl
 		}
 
 		// What was read can differ from what the preflight counted, because a file that
@@ -231,8 +254,6 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		totalPages += len(corpus.Documents)
 		totalChecked += sourceResults[i].CheckedFiles
 	}
-	crawl := combineCrawls(crawls)
-	crawl.PageCount = len(documents)
 
 	var inserted, updated, metadataUpdates, skipped, chunkWrites, embeddingWrites int
 	var stagedDocuments []stagedDocument
@@ -363,8 +384,12 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 
 	var deleted int64
 	var pruned int
-	var snapshot db.CorpusSnapshot
+	var snapshot *db.CorpusSnapshot
 	var dbStats *db.Stats
+	attemptID := strings.TrimSpace(req.AttemptID)
+	if attemptID == "" {
+		attemptID = run.ID
+	}
 	// Everything the run changes is published in this one transaction, so a failure leaves
 	// the index exactly as it was: no document without its vectors, no source half refreshed.
 	err = db.InTransaction(ctx, database, func(tx *sql.Tx) error {
@@ -417,9 +442,34 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			return fmt.Errorf("index run completion failed: %w", err)
 		}
 
-		snapshot, err = recordSnapshot(ctx, tx, run, req.Scoped, crawl, len(crawls))
+		if !req.Scoped {
+			ids := make([]string, 0, len(sources))
+			for _, source := range sources {
+				ids = append(ids, source.ID)
+			}
+			if err := db.DeleteSourceStatesNotIn(ctx, tx, ids); err != nil {
+				return fmt.Errorf("index stale source state cleanup failed: %w", err)
+			}
+		}
+
+		// Every listed source records its result, including one that changed nothing or
+		// holds no documents, so the caller can tell a checked source from one never run.
+		completedAt := time.Now().UTC().Format(time.RFC3339Nano)
+		indexedAt := run.StartedAt.UTC().Format(time.RFC3339Nano)
+		for i, source := range sources {
+			state := committedState(source, sourceResults[i], crawls[i], run.ID, attemptID, indexedAt, completedAt)
+			if err := db.RecordSourceState(ctx, tx, state); err != nil {
+				return fmt.Errorf("index source state failed for source %q: %w", source.ID, err)
+			}
+			sourceResults[i].AttemptID = state.AttemptID
+			sourceResults[i].CompletedAt = state.CompletedAt
+			sourceResults[i].Outcome = state.Outcome
+			sourceResults[i].Warnings = state.Warnings
+		}
+
+		snapshot, err = db.LatestCorpusSnapshot(ctx, tx)
 		if err != nil {
-			return err
+			return fmt.Errorf("index corpus snapshot failed: %w", err)
 		}
 
 		// Read inside the transaction, so a failure here rolls the publication back
@@ -468,7 +518,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		ChunkWrites:         chunkWrites,
 		RunID:               run.ID,
 		DBStats:             dbStats,
-		Corpus:              &snapshot,
+		Corpus:              snapshot,
 	}, nil
 }
 
@@ -497,47 +547,89 @@ type stagedDocument struct {
 	vectors []db.EmbeddingRecord
 }
 
-// recordSnapshot stores the crawl the index was built from, so a later report can show how
-// stale the index is relative to the crawler output. A scoped run that read no crawler
-// output has no crawl to describe: writing its empty snapshot would replace the latest one
-// and hide that the untouched crawler sources may be stale, so the previous snapshot stays
-// in force with its original indexing time.
-func recordSnapshot(ctx context.Context, tx *sql.Tx, run *db.Run, scoped bool, crawl indexer.CrawlInfo, crawlSources int) (db.CorpusSnapshot, error) {
-	snapshot := db.CorpusSnapshot{
-		RunID:       run.ID,
-		StartedAt:   crawl.StartedAt,
-		CompletedAt: crawl.CompletedAt,
-		SucceededAt: crawl.SucceededAt,
-		Mode:        crawl.Mode,
-		SeedCount:   crawl.SeedCount,
-		PageCount:   crawl.PageCount,
+// committedState builds the result a run commits for one source. The outcome carries a
+// warning when an item failed in isolation or was only indexed in part: the source's
+// other items were still committed, but a caller should not treat the run as clean.
+func committedState(source indexer.Source, result SourceResult, crawl *indexer.CrawlInfo, runID, attemptID, indexedAt, completedAt string) db.SourceState {
+	warnings := []string{}
+	if result.UnreadableFiles > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d items could not be read; any earlier version in the index was kept", result.UnreadableFiles))
 	}
-	if scoped && crawlSources == 0 {
-		previous, err := db.LatestCorpusSnapshot(ctx, tx)
-		if err != nil {
-			return snapshot, fmt.Errorf("index corpus snapshot failed: %w", err)
-		}
-		if previous != nil {
-			return *previous, nil
+	for _, partial := range result.PartialDocuments {
+		warnings = append(warnings, fmt.Sprintf("%s was indexed in part (%s)", partial.Path, partial.Reason))
+	}
+
+	state := db.SourceState{
+		SourceID:    source.ID,
+		Type:        source.Type,
+		RunID:       runID,
+		AttemptID:   attemptID,
+		IndexedAt:   indexedAt,
+		CompletedAt: completedAt,
+		Outcome:     db.OutcomeSuccess,
+		Warnings:    warnings,
+		HasFailures: result.UnreadableFiles > 0,
+	}
+	if len(warnings) > 0 {
+		state.Outcome = db.OutcomeSuccessWithWarnings
+	}
+	if crawl != nil {
+		state.Crawl = &db.SourceCrawl{
+			StartedAt: crawl.StartedAt, CompletedAt: crawl.CompletedAt, SucceededAt: crawl.SucceededAt,
+			Mode: crawl.Mode, SeedCount: crawl.SeedCount,
 		}
 	}
 
-	if scoped {
-		// The snapshot describes the whole index, so a scoped run counts every document
-		// it holds, not only the refreshed ones.
-		total, err := db.GetStats(ctx, tx)
-		if err != nil {
-			return snapshot, fmt.Errorf("index db stats failed: %w", err)
-		}
-		snapshot.PageCount = total.Documents
-	}
-	if err := db.RecordCorpusSnapshot(ctx, tx, run.ID, snapshot); err != nil {
-		return snapshot, fmt.Errorf("index corpus snapshot failed: %w", err)
-	}
-	// The recorded row derives IndexedAt from the run, so report the same value here.
-	snapshot.IndexedAt = run.StartedAt.UTC().Format(time.RFC3339Nano)
+	return state
+}
 
-	return snapshot, nil
+// resolveCommittedTypes gives each source without a type the one the index already holds
+// for its id, so detection only runs for a source the index has never seen. An explicit
+// type that disagrees with the committed one is refused unless the run rebuilds, because
+// the stored documents were read as the old type. A missing or unreadable database means
+// nothing is committed; the run's own database checks report a real fault.
+func resolveCommittedTypes(ctx context.Context, dbPath string, sources []indexer.Source, rebuild bool) ([]indexer.Source, error) {
+	if rebuild {
+		return sources, nil
+	}
+	committed := committedSourceTypes(ctx, dbPath)
+
+	resolved := make([]indexer.Source, len(sources))
+	for i, source := range sources {
+		source.ID = strings.TrimSpace(source.ID)
+		source.Type = strings.TrimSpace(source.Type)
+		if known, ok := committed[source.ID]; ok {
+			switch {
+			case source.Type == "":
+				source.Type = known
+			case source.Type != known:
+				return nil, fmt.Errorf("source %q is a %s source in this index and cannot be indexed as %s; remove it with --remove-source or rebuild", source.ID, known, source.Type)
+			}
+		}
+		resolved[i] = source
+	}
+
+	return resolved, nil
+}
+
+// committedSourceTypes reads the source types stored in an existing index, and returns
+// nil when there is no index or it cannot be read.
+func committedSourceTypes(ctx context.Context, dbPath string) map[string]string {
+	if _, err := os.Stat(dbPath); err != nil {
+		return nil
+	}
+	database, err := db.Open(dbPath)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = database.Close() }()
+
+	types, err := db.SourceTypes(ctx, database)
+	if err != nil {
+		return nil
+	}
+
+	return types
 }
 
 // embedStoredChunks embeds the stored text of documents that were not re-read, with the

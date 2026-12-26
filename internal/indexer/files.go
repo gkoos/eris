@@ -311,7 +311,9 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 		})
 	}
 
-	if len(docs) == 0 {
+	// A source whose every item failed in isolation still has something to report: the
+	// caller keeps what the index holds for those items, so it is not an empty source.
+	if len(docs) == 0 && len(retained) == 0 {
 		return Corpus{}, fmt.Errorf("no indexable files in source folder %s (%d files were empty, not text, unreadable as documents, or over the size limit)", source.Folder, skips.total())
 	}
 

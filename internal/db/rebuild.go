@@ -1,0 +1,206 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// StagedPath is where a rebuild builds the replacement for the index at dbPath. It sits
+// beside the live file so the final rename stays on one volume.
+func StagedPath(dbPath string) (string, error) {
+	absPath, err := filepath.Abs(strings.TrimSpace(dbPath))
+	if err != nil {
+		return "", fmt.Errorf("resolve db path %q: %w", dbPath, err)
+	}
+
+	return absPath + ".rebuild", nil
+}
+
+// RemoveDatabaseFiles deletes a database file and its write-ahead log and shared-memory
+// sidecars. Missing files are not an error.
+func RemoveDatabaseFiles(path string) error {
+	for _, name := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove %s: %w", name, err)
+		}
+	}
+
+	return nil
+}
+
+// CopyRetainedDocuments carries the documents with the given ids, with their sections,
+// chunks, full-text rows and vectors named embeddingName, from the live index at livePath
+// into dst. A rebuild uses it for items that could not be read this time: a missing
+// result is not evidence of deletion, so their last indexed version is kept. It returns
+// how many documents were copied. A live index that is absent, unreadable or written by
+// another schema version holds nothing that can be carried over, and copies none.
+func CopyRetainedDocuments(ctx context.Context, dst *sql.DB, livePath string, ids []string, embeddingName string) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	absPath, err := filepath.Abs(strings.TrimSpace(livePath))
+	if err != nil {
+		return 0, fmt.Errorf("resolve db path %q: %w", livePath, err)
+	}
+	if _, err := os.Stat(absPath); err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("read live index: %w", err)
+	}
+
+	conn, err := dst.Conn(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("open copy connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS live`, absPath); err != nil {
+		if isUnreadableDatabase(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("attach live index: %w", err)
+	}
+	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `DETACH DATABASE live`) }()
+
+	var version int
+	if err := conn.QueryRowContext(ctx, `PRAGMA live.user_version`).Scan(&version); err != nil {
+		if isUnreadableDatabase(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("read live index version: %w", err)
+	}
+	if version != schemaVersion {
+		return 0, nil
+	}
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin copy: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE retained_ids (id TEXT PRIMARY KEY)`); err != nil {
+		return 0, fmt.Errorf("stage retained ids: %w", err)
+	}
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO temp.retained_ids(id) VALUES(?)`, id); err != nil {
+			return 0, fmt.Errorf("stage retained id: %w", err)
+		}
+	}
+
+	const retainedChunks = `SELECT id FROM live.chunks WHERE document_id IN (SELECT id FROM temp.retained_ids)`
+	copied, err := execCount(ctx, tx, `INSERT INTO main.documents SELECT * FROM live.documents WHERE id IN (SELECT id FROM temp.retained_ids)`)
+	if err != nil {
+		return 0, fmt.Errorf("copy retained documents: %w", err)
+	}
+	statements := []struct {
+		name  string
+		query string
+		args  []any
+	}{
+		{"sections", `INSERT INTO main.sections SELECT * FROM live.sections WHERE document_id IN (SELECT id FROM temp.retained_ids)`, nil},
+		{"chunks", `INSERT INTO main.chunks SELECT * FROM live.chunks WHERE document_id IN (SELECT id FROM temp.retained_ids)`, nil},
+		{"full-text rows", `INSERT INTO main.chunks_fts(chunk_id, text, title, section) SELECT chunk_id, text, title, section FROM live.chunks_fts WHERE chunk_id IN (` + retainedChunks + `)`, nil},
+		{"vectors", `INSERT INTO main.embeddings SELECT * FROM live.embeddings WHERE name = ? AND chunk_id IN (` + retainedChunks + `)`, []any{embeddingName}},
+	}
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement.query, statement.args...); err != nil {
+			return 0, fmt.Errorf("copy retained %s: %w", statement.name, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE temp.retained_ids`); err != nil {
+		return 0, fmt.Errorf("clear retained ids: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit copy: %w", err)
+	}
+
+	return copied, nil
+}
+
+// checkpointLive moves every committed row of the live index out of its write-ahead log
+// into the main file. It returns nil for an index SQLite cannot read as a database, and an
+// error for anything else that stops the checkpoint, such as a permission or I/O failure.
+func checkpointLive(path string) error {
+	live, err := Open(path)
+	if err != nil {
+		if isUnreadableDatabase(err) {
+			return nil
+		}
+		return err
+	}
+	defer func() { _ = live.Close() }()
+
+	var busy, logFrames, checkpointed int
+	if err := live.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+		if isUnreadableDatabase(err) {
+			return nil
+		}
+		return err
+	}
+	if busy != 0 {
+		return fmt.Errorf("another connection blocked the checkpoint")
+	}
+
+	return nil
+}
+
+func isUnreadableDatabase(err error) bool {
+	message := err.Error()
+
+	return strings.Contains(message, "not a database") || strings.Contains(message, "malformed")
+}
+
+func execCount(ctx context.Context, tx *sql.Tx, query string) (int, error) {
+	result, err := tx.ExecContext(ctx, query)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := result.RowsAffected()
+
+	return int(affected), err
+}
+
+// ReplaceDatabase makes the staged database the live one. Both must be closed and the
+// caller must hold the exclusive index lock. The live index is checkpointed first, and the
+// swap is refused if that does not complete: committed rows can exist only in the
+// write-ahead log, and deleting it would lose them if the swap then failed. An index that
+// SQLite reports as not a database or malformed has nothing worth saving and is replaced
+// anyway. The live sidecars are then removed, since a log left beside the new file could
+// replay old pages into it, and the staged file takes its place in a single rename.
+func ReplaceDatabase(livePath string, stagedPath string) error {
+	absLive, err := filepath.Abs(strings.TrimSpace(livePath))
+	if err != nil {
+		return fmt.Errorf("resolve db path %q: %w", livePath, err)
+	}
+
+	if _, err := os.Stat(absLive); err == nil {
+		if err := checkpointLive(absLive); err != nil {
+			return fmt.Errorf("checkpoint live index: %w", err)
+		}
+	}
+
+	for _, sidecar := range []string{"-wal", "-shm"} {
+		info, err := os.Stat(stagedPath + sidecar)
+		if err == nil && info.Size() > 0 {
+			return fmt.Errorf("staged index still has unwritten changes in %s", stagedPath+sidecar)
+		}
+		if err := os.Remove(stagedPath + sidecar); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove staged sidecar: %w", err)
+		}
+		if err := os.Remove(absLive + sidecar); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove live sidecar: %w", err)
+		}
+	}
+
+	if err := os.Rename(stagedPath, absLive); err != nil {
+		return fmt.Errorf("replace index: %w", err)
+	}
+
+	return nil
+}

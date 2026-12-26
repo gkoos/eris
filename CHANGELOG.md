@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.0](https://github.com/gkoos/eris/compare/v1.7.0...v1.8.0) (2026-12-26)
+
+
+### Features
+
+* index a single file as a source ([#100](https://github.com/gkoos/eris/issues/100)) ([27c94d5](https://github.com/gkoos/eris/commit/27c94d57386875aee82e92f041d06de1150d06fe))
+* index an empty folder as an empty source and keep documents below vanished paths ([#98](https://github.com/gkoos/eris/issues/98)) ([afd8121](https://github.com/gkoos/eris/commit/afd8121c42758423dcf913822c5ec9f7947e1b2a))
+* keep the earlier version of export pages that cannot be read and validate manifests on load ([#99](https://github.com/gkoos/eris/issues/99)) ([0dc20ae](https://github.com/gkoos/eris/commit/0dc20ae23908864282192dac1ff3758a5a1056c2))
+* keep the earlier version of local files that cannot be read ([#97](https://github.com/gkoos/eris/issues/97)) ([1f92c0f](https://github.com/gkoos/eris/commit/1f92c0f8515b2f00b17a7a02aafe0a925d93b134))
+* leave the index's own files out of local scans ([#95](https://github.com/gkoos/eris/issues/95)) ([b35c017](https://github.com/gkoos/eris/commit/b35c017c2fb3f6766f0e1a87152e668c8f5af8d4))
+
 ## [1.7.0](https://github.com/gkoos/eris/compare/v1.6.0...v1.7.0) (2026-12-26)
 
 

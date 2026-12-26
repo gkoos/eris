@@ -59,6 +59,16 @@ func TestLoadFilesKeepsAFileThatCannotBeReadInsteadOfFailingTheRun(t *testing.T)
 	}
 }
 
+func TestLoadFilesFailsWhenEveryFileIsOversized(t *testing.T) {
+	root := t.TempDir()
+	writeSourceFile(t, root, "huge.md", strings.Repeat("a", maxFileSize+1))
+
+	_, err := LoadSource(Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0)
+	if err == nil || !strings.Contains(err.Error(), "no indexable files") {
+		t.Fatalf("err = %v, want a folder of only oversized files rejected, not cleared", err)
+	}
+}
+
 func TestLoadFilesFailsWhenNothingIsIndexable(t *testing.T) {
 	root := t.TempDir()
 	writeSourceFile(t, root, "empty.md", "")

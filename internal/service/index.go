@@ -116,7 +116,8 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	// before anything can bring it into being.
 	for _, source := range req.Sources {
 		folder := strings.TrimSpace(source.Folder)
-		if source.Type != "" && !indexer.IsIndexableType(strings.TrimSpace(source.Type)) {
+		sourceType := strings.TrimSpace(source.Type)
+		if sourceType != "" && !indexer.IsIndexableType(sourceType) {
 			continue
 		}
 		if _, err := os.Stat(folder); folder != "" && errors.Is(err, fs.ErrNotExist) {

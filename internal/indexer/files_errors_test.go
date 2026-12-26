@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -35,7 +36,7 @@ func TestScanFilesFailsOnAnUnreadableSubfolderInsteadOfListingLess(t *testing.T)
 	}
 }
 
-func TestLoadFilesFailsOnAnUnreadableFileInsteadOfDroppingItsDocument(t *testing.T) {
+func TestLoadFilesKeepsAFileThatCannotBeReadInsteadOfFailingTheRun(t *testing.T) {
 	skipIfPermissionsAreNotEnforced(t)
 
 	root := t.TempDir()
@@ -46,9 +47,15 @@ func TestLoadFilesFailsOnAnUnreadableFileInsteadOfDroppingItsDocument(t *testing
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o644) })
 
-	_, err := LoadSource(Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0)
-	if err == nil || !strings.Contains(err.Error(), "locked.md") {
-		t.Fatalf("err = %v, want a failure naming the unreadable file", err)
+	corpus, err := LoadSource(Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0)
+	if err != nil {
+		t.Fatalf("one unreadable file must not stop the run: %v", err)
+	}
+	if len(corpus.Documents) != 1 || fmt.Sprint(corpus.Retained) != "[notes/locked.md]" {
+		t.Fatalf("documents = %d, retained = %v, want the readable file indexed and the locked one retained", len(corpus.Documents), corpus.Retained)
+	}
+	if corpus.SkipReasons["unreadable"] != 1 {
+		t.Fatalf("skip reasons = %v, want the locked file counted as unreadable", corpus.SkipReasons)
 	}
 }
 

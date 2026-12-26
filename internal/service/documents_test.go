@@ -234,6 +234,48 @@ func TestIndexKeepsTheEarlierVersionOfAFileThatBecomesUnreadable(t *testing.T) {
 	}
 }
 
+func TestIndexUpdatesTheFirstFileKeepsTheSecondAndRecoversItOnRetry(t *testing.T) {
+	registerStubFormat(t)
+	ctx := context.Background()
+	root := writeNotesFolder(t, map[string]string{"a.stub": "P|alpha", "b.stub": "P|beta"})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	request := IndexRequest{Sources: docSources(root), DBPath: dbPath, Provider: embeddingtest.New(8)}
+
+	if _, err := Index(ctx, request); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+
+	write := func(name string, content string, offset time.Duration) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		setModTime(t, filepath.Join(root, name), offset)
+	}
+	write("a.stub", "P|gamma", time.Hour)
+	write("b.stub", "ENCRYPTED", time.Hour)
+
+	resp, err := Index(ctx, request)
+	if err != nil || resp.Updated != 1 || resp.Deleted != 0 || resp.Sources[0].UnreadableFiles != 1 {
+		t.Fatalf("resp = %+v, %v, want the first file updated and the second kept", resp, err)
+	}
+	if countResults(t, dbPath, "gamma") != 1 || countResults(t, dbPath, "alpha") != 0 || countResults(t, dbPath, "beta") != 1 {
+		t.Fatal("the first file must refresh while the second keeps its earlier text")
+	}
+
+	// The failed file has no new fingerprint stored, so an unchanged broken file is tried
+	// again and a repaired one is picked up.
+	write("b.stub", "P|delta", 2*time.Hour)
+
+	resp, err = Index(ctx, request)
+	if err != nil || resp.Updated != 1 || resp.Sources[0].UnreadableFiles != 0 {
+		t.Fatalf("resp = %+v, %v, want the repaired file recovered", resp, err)
+	}
+	if countResults(t, dbPath, "delta") != 1 || countResults(t, dbPath, "beta") != 0 {
+		t.Fatal("the retry must replace the kept text with the repaired content")
+	}
+}
+
 func TestIndexReembedsAnUnreadableFileWhenTheProviderChanges(t *testing.T) {
 	registerStubFormat(t)
 	ctx := context.Background()

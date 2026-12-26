@@ -30,6 +30,9 @@ const (
 	ReasonTimeout     Reason = "timeout"
 	ReasonNotText     Reason = "not text"
 	ReasonLink        Reason = "link"
+	// ReasonUnreadable is a file that could not be opened or read: a permission or I/O error,
+	// or a file that vanished mid-run. It says nothing about the file's content.
+	ReasonUnreadable Reason = "unreadable"
 
 	// ReasonPagesFailed is the reason of a partial document whose pages could not all be read.
 	ReasonPagesFailed Reason = "pages failed"

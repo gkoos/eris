@@ -1,6 +1,5 @@
-// Package local acquires items from a directory on disk. Scan lists the files below a
-// root and Root reads them back without ever leaving it. The package does not know what a
-// file contains: the caller says which names are items and how large each may be.
+// Package local lists the files below a directory and reads them back through a root they
+// cannot leave.
 package local
 
 import (
@@ -21,35 +20,23 @@ import (
 
 // Options tunes a scan.
 type Options struct {
-	// Match reports whether a file name is an item, and the largest size in bytes an item
-	// of that name may have. A zero size means no limit. A nil Match accepts every file.
+	// Match reports whether a file name is an item and the largest size it may have; a zero
+	// size means no limit and nil accepts every file.
 	Match func(name string) (maxSize int64, ok bool)
-	// Exclude lists absolute paths that are never listed. A file is left out, and a
-	// directory is left out with everything below it. Use it for the index database, its
-	// sidecars and any folder the application owns. The root itself must not be one of them
-	// or below one: Scan refuses it.
+	// Exclude lists absolute paths that are never listed, with anything below them.
 	Exclude []string
 }
 
-// Scan lists the files below root in path order. Keys are slash-separated paths relative
-// to root.
-//
-// Hidden files and folders are skipped, and so are links, which are never followed. A
-// failure that stops the scan is returned as an *acquire.SourceError: an unreachable root,
-// or a part of the tree that cannot be listed. A listing that silently lacked part of the
-// tree would look like deletions, so such a failure never produces a partial result.
-//
-// Only something that disappears while the scan walks it is tolerated. It is left out of
-// the listing and recorded in Gaps, so the listing is not Complete. A root that is
-// reachable but holds no matching files gives an empty, complete listing.
+// Scan lists the files below root in path order, with slash-separated keys relative to root.
+// Hidden files, links and excluded paths are skipped. A part of the tree that cannot be listed
+// is an *acquire.SourceError; a path that vanishes mid-walk is a gap, not a deletion.
 func Scan(ctx context.Context, root string, opts Options) (acquire.Listing, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return acquire.Listing{}, &acquire.SourceError{Root: root, Err: err}
 	}
 
-	// WalkDir does not descend a link at its root, so a root given as a link to a
-	// directory must be resolved first or it would scan as empty and complete.
+	// A link at the root would scan as empty, so resolve it first.
 	absRoot, err = filepath.EvalSymlinks(absRoot)
 	if err != nil {
 		return acquire.Listing{}, &acquire.SourceError{Root: root, Err: err}
@@ -132,7 +119,7 @@ func Scan(ctx context.Context, root string, opts Options) (acquire.Listing, erro
 
 		key := relKey(absRoot, path)
 		if !utf8.ValidString(key) {
-			// ReadFile cannot take such a key, and a stored key must be valid text.
+			// Not valid UTF-8, so there is no usable key.
 			listing.Skipped[acquire.SkipBadName]++
 			return nil
 		}
@@ -148,9 +135,7 @@ func Scan(ctx context.Context, root string, opts Options) (acquire.Listing, erro
 	if walkErr != nil {
 		return acquire.Listing{}, &acquire.SourceError{Root: absRoot, Err: walkErr}
 	}
-	// Whatever the walk saw, a listing is only evidence of what the source holds if the
-	// source is still there. Entries rejected by Match or skipped for being hidden leave
-	// no trace of a vanished root, so it is checked after every walk.
+	// A root that vanished during the walk is a source failure, not an empty listing.
 	if _, err := os.Stat(absRoot); err != nil {
 		return acquire.Listing{}, &acquire.SourceError{Root: absRoot, Err: err}
 	}
@@ -161,9 +146,7 @@ func Scan(ctx context.Context, root string, opts Options) (acquire.Listing, erro
 	return listing, nil
 }
 
-// resolveExclude makes an excluded path comparable with the resolved root. An existing path
-// is resolved completely. One that does not exist yet, such as a database not created
-// until the first run, has its directory part resolved instead.
+// resolveExclude resolves an excluded path the way the root was resolved.
 func resolveExclude(path string) string {
 	path = filepath.Clean(path)
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
@@ -217,8 +200,7 @@ func isExcluded(excluded []string, path string) bool {
 	return false
 }
 
-// sameFilePath compares paths the way the platform's file system usually does. Windows
-// and macOS volumes are case-insensitive by default.
+// sameFilePath compares paths as the platform's file system does.
 func sameFilePath(a string, b string) bool {
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		return strings.EqualFold(a, b)
@@ -228,14 +210,12 @@ func sameFilePath(a string, b string) bool {
 }
 
 // ErrTooLarge is wrapped by the error ReadFile returns for a file over its limit.
-var ErrTooLarge = errors.New("file exceeds its size limit")
+var ErrTooLarge = acquire.ErrTooLarge
 
-// ErrBadKey is wrapped by the error ReadFile returns for a key that does not name a path
-// below the root.
+// ErrBadKey is wrapped by the error ReadFile returns for a key outside the root.
 var ErrBadKey = errors.New("key is not a path below the root")
 
-// Root reads files below one directory and cannot be steered out of it, by a ".." in a key
-// or by a link that now points elsewhere.
+// Root reads files below one directory and cannot be steered out of it.
 type Root struct {
 	path string
 	root *os.Root
@@ -263,13 +243,11 @@ func (r *Root) Path() string { return r.path }
 func (r *Root) Close() error { return r.root.Close() }
 
 // ErrNotRegular is wrapped by the error Open and ReadFile return for a path that is not a
-// regular file, such as a directory or a device.
+// regular file.
 var ErrNotRegular = errors.New("not a regular file")
 
-// Open opens the item with the given key and returns the handle with its size, checked on
-// the opened handle: the file must be regular, and within maxSize when that is above zero.
-// The caller closes the file. A failure is an *acquire.ItemError, and errors.Is tells
-// ErrBadKey, ErrNotRegular, ErrTooLarge and fs.ErrNotExist apart.
+// Open opens the item with the given key and returns its size. A failure is an
+// *acquire.ItemError.
 func (r *Root) Open(key string, maxSize int64) (*os.File, int64, error) {
 	local, err := filepath.Localize(key)
 	if err != nil || key == "." {
@@ -297,9 +275,7 @@ func (r *Root) Open(key string, maxSize int64) (*os.File, int64, error) {
 	return file, info.Size(), nil
 }
 
-// ReadFile returns the content of the item with the given key. A maxSize above zero caps
-// the read: a larger file fails with ErrTooLarge instead of being loaded, even if it grew
-// after it was measured. Failures are those of Open.
+// ReadFile returns the content of the item, failing with ErrTooLarge for a file over maxSize.
 func (r *Root) ReadFile(key string, maxSize int64) ([]byte, error) {
 	file, _, err := r.Open(key, maxSize)
 	if err != nil {
@@ -315,8 +291,7 @@ func (r *Root) ReadFile(key string, maxSize int64) ([]byte, error) {
 	return data, nil
 }
 
-// readAll reads the whole file, and stops a file that grew past maxSize since it was
-// measured.
+// readAll reads the whole file, stopping one that grew past maxSize.
 func readAll(file io.Reader, maxSize int64) ([]byte, error) {
 	if maxSize <= 0 || maxSize == math.MaxInt64 {
 		return io.ReadAll(file)

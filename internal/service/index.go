@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -107,6 +109,20 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	}
 	if req.Scoped && req.Rebuild {
 		return nil, fmt.Errorf("a scoped run cannot rebuild: a rebuild recreates the whole index")
+	}
+
+	// The index may live inside a source folder, and taking its lock creates that folder.
+	// A folder that does not exist is a mistake, not an empty source, so it is refused
+	// before anything can bring it into being.
+	for _, source := range req.Sources {
+		folder := strings.TrimSpace(source.Folder)
+		sourceType := strings.TrimSpace(source.Type)
+		if sourceType != "" && !indexer.IsIndexableType(sourceType) {
+			continue
+		}
+		if _, err := os.Stat(folder); folder != "" && errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("index preflight failed for source %q: source folder does not exist: %s", strings.TrimSpace(source.ID), folder)
+		}
 	}
 
 	// A rebuild deletes the database files, so it must be the only user; every
@@ -263,6 +279,18 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		sourceResults[i].PartialDocuments = corpus.Partial
 		sourceResults[i].UnreadableFiles = len(corpus.Retained)
 		retainedIDs = append(retainedIDs, corpus.Retained...)
+
+		// Part of the tree vanished while it was listed, so the documents the index holds
+		// below it are neither confirmed nor deleted: they are kept like unreadable items
+		// and the next complete listing decides.
+		if len(corpus.Gaps) > 0 {
+			gapIDs, err := db.LiveDocumentIDsUnder(ctx, dbPath, source.ID, corpus.Gaps)
+			if err != nil {
+				return nil, fmt.Errorf("index ingestion failed for source %q: %w", source.ID, err)
+			}
+			sourceResults[i].UnreadableFiles += len(gapIDs)
+			retainedIDs = append(retainedIDs, gapIDs...)
+		}
 		totalPages += len(corpus.Documents)
 		totalChecked += sourceResults[i].CheckedFiles
 	}

@@ -100,6 +100,10 @@ type Corpus struct {
 	// already holds for them. A file left out on purpose (too large, not text, empty)
 	// is not listed, so its earlier version is removed.
 	Retained []string
+	// Gaps lists paths below the source folder, with forward slashes, that disappeared while
+	// the folder was being listed. Whatever the index holds at or below them is not known to
+	// be deleted, so the caller keeps it. Empty when the listing was complete.
+	Gaps []string
 }
 
 // PartialDocument is a document that was indexed with part of its content missing, such as

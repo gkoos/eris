@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/gkoos/eris/internal/db"
 	"github.com/gkoos/eris/internal/indexer"
 	"github.com/gkoos/eris/internal/query"
 )
@@ -171,12 +173,85 @@ func TestFilesSourceDoesNotHideTheCrawlSuccessTime(t *testing.T) {
 	}
 }
 
-func TestIndexRejectsAnEmptyFilesSource(t *testing.T) {
-	_, err := Index(context.Background(), IndexRequest{
-		Sources: []indexer.Source{{ID: "notes", Type: indexer.TypeFolder, Folder: t.TempDir()}},
-		DBPath:  filepath.Join(t.TempDir(), "index.db"),
-	})
-	if err == nil {
-		t.Fatal("an empty folder must not index as nothing")
+// TestIndexNeverCreatesAMissingSourceFolder covers an index kept inside a folder that does not
+// exist: taking the index's lock must not bring the folder into being and index it as empty.
+func TestIndexNeverCreatesAMissingSourceFolder(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone")
+
+	for _, sourceType := range []string{"", "  "} {
+		_, err := Index(context.Background(), IndexRequest{
+			Sources: []indexer.Source{{ID: "notes", Type: sourceType, Folder: missing}},
+			DBPath:  filepath.Join(missing, "eris.db"),
+		})
+		if err == nil || !strings.Contains(err.Error(), "does not exist") {
+			t.Fatalf("type %q: err = %v, want the missing folder reported", sourceType, err)
+		}
+		if _, statErr := os.Stat(missing); !os.IsNotExist(statErr) {
+			t.Fatalf("type %q: the missing folder was created: %v", sourceType, statErr)
+		}
+	}
+}
+
+// TestIndexClearsOnlyTheFolderThatWasEmptied covers a folder read completely and found empty:
+// its documents go, and a sibling source is left as it was.
+func TestIndexClearsOnlyTheFolderThatWasEmptied(t *testing.T) {
+	ctx := context.Background()
+	for name, scoped := range map[string]bool{"full": false, "scoped": true} {
+		t.Run(name, func(t *testing.T) {
+			emptied := writeNotesFolder(t, map[string]string{"a.md": "# A\n\nbanana"})
+			sibling := writeNotesFolder(t, map[string]string{"b.md": "# B\n\ncherry"})
+			dbPath := filepath.Join(t.TempDir(), "index.db")
+			sources := []indexer.Source{{ID: "emptied", Folder: emptied}, {ID: "sibling", Folder: sibling}}
+
+			if _, err := Index(ctx, IndexRequest{Sources: sources, DBPath: dbPath}); err != nil {
+				t.Fatalf("index: %v", err)
+			}
+			if err := os.Remove(filepath.Join(emptied, "a.md")); err != nil {
+				t.Fatal(err)
+			}
+
+			request := IndexRequest{Sources: sources, DBPath: dbPath}
+			if scoped {
+				request = IndexRequest{Sources: sources[:1], DBPath: dbPath, Scoped: true}
+			}
+			if _, err := Index(ctx, request); err != nil {
+				t.Fatalf("an emptied folder must index: %v", err)
+			}
+			gone, err := Query(ctx, dbPath, query.Request{Text: "banana", Mode: "lexical", TopK: 5, CandidateK: 10})
+			if err != nil || len(gone.Results) != 0 {
+				t.Fatalf("the emptied folder still has %d results (%v)", len(gone.Results), err)
+			}
+			kept, err := Query(ctx, dbPath, query.Request{Text: "cherry", Mode: "lexical", TopK: 5, CandidateK: 10})
+			if err != nil || len(kept.Results) != 1 {
+				t.Fatalf("the sibling source has %d results (%v), want it untouched", len(kept.Results), err)
+			}
+		})
+	}
+}
+
+func TestLiveDocumentIDsUnderReadsTheLiveIndexOnly(t *testing.T) {
+	ctx := context.Background()
+	notes := writeNotesFolder(t, map[string]string{"a/x.md": "# X\n\nbanana", "b/y.md": "# Y\n\ncherry"})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+
+	missing, err := db.LiveDocumentIDsUnder(ctx, dbPath, "notes", []string{"."})
+	if err != nil || missing != nil {
+		t.Fatalf("a missing index = %v, %v, want nothing held", missing, err)
+	}
+	if _, err := Index(ctx, IndexRequest{Sources: []indexer.Source{{ID: "notes", Folder: notes}}, DBPath: dbPath}); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+
+	ids, err := db.LiveDocumentIDsUnder(ctx, dbPath, "notes", []string{"a"})
+	if err != nil || len(ids) != 1 || ids[0] != "notes/a/x.md" {
+		t.Fatalf("ids = %v, %v, want only the document below the gap", ids, err)
+	}
+
+	foreign := filepath.Join(t.TempDir(), "foreign.db")
+	if err := os.WriteFile(foreign, []byte("this is not a database, just text of some length"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := db.LiveDocumentIDsUnder(ctx, foreign, "notes", []string{"."}); err != nil || ids != nil {
+		t.Fatalf("an unreadable index = %v, %v, want nothing held", ids, err)
 	}
 }

@@ -31,7 +31,7 @@ func TestScanFilesFailsOnAnUnreadableSubfolderInsteadOfListingLess(t *testing.T)
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "locked"), 0o755) })
 
 	// A listing without locked/inside.md would make the index delete that document.
-	if _, _, err := scanFiles(root, nil); err == nil {
+	if _, _, _, err := scanFiles(root, nil); err == nil {
 		t.Fatal("an unreadable subfolder must stop the scan, not shrink the listing")
 	}
 }
@@ -56,6 +56,16 @@ func TestLoadFilesKeepsAFileThatCannotBeReadInsteadOfFailingTheRun(t *testing.T)
 	}
 	if corpus.SkipReasons["unreadable"] != 1 {
 		t.Fatalf("skip reasons = %v, want the locked file counted as unreadable", corpus.SkipReasons)
+	}
+}
+
+func TestLoadFilesFailsWhenEveryFileIsOversized(t *testing.T) {
+	root := t.TempDir()
+	writeSourceFile(t, root, "huge.md", strings.Repeat("a", maxFileSize+1))
+
+	_, err := LoadSource(Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0)
+	if err == nil || !strings.Contains(err.Error(), "no indexable files") {
+		t.Fatalf("err = %v, want a folder of only oversized files rejected, not cleared", err)
 	}
 }
 

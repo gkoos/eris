@@ -174,6 +174,20 @@ func TestLoadFilesSkipsFilesOverTheSizeLimit(t *testing.T) {
 	}
 }
 
+func TestLoadFilesTreatsAFolderOfOnlyLinksAsEmpty(t *testing.T) {
+	outside := t.TempDir()
+	writeSourceFile(t, outside, "secret.md", "# Secret\n\nmust not be indexed")
+	root := t.TempDir()
+	if err := os.Symlink(filepath.Join(outside, "secret.md"), filepath.Join(root, "link.md")); err != nil {
+		t.Skipf("cannot create symbolic links here: %v", err)
+	}
+
+	corpus := loadFilesSource(t, root)
+	if len(corpus.Documents) != 0 {
+		t.Fatalf("documents = %d, want an empty corpus that clears the source", len(corpus.Documents))
+	}
+}
+
 func TestLoadFilesNeverFollowsSymbolicLinksOutOfTheFolder(t *testing.T) {
 	outside := t.TempDir()
 	writeSourceFile(t, outside, "secret.md", "# Secret\n\nmust not be indexed")
@@ -245,8 +259,8 @@ func TestPreflightFiles(t *testing.T) {
 		t.Fatalf("a file instead of a folder: err = %v", err)
 	}
 
-	_, err = PreflightFiles(t.TempDir())
-	if err == nil || !strings.Contains(err.Error(), MetadataFileName) {
-		t.Fatalf("an empty folder must be rejected with a hint about %s: %v", MetadataFileName, err)
+	summary, err = PreflightFiles(t.TempDir())
+	if err != nil || summary.PageCount != 0 {
+		t.Fatalf("an empty folder that can be read is a valid source: %+v, %v", summary, err)
 	}
 }

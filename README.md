@@ -379,7 +379,7 @@ eris index --source wiki=./exports/wiki --source notes=./my-notes --db ./all.db
 - The title is the first heading of a Markdown file, or the file name. Front matter is not indexed. Plain text has no headings, so a `#` line in a `.txt` file is just text.
 - The modification time is the file's own, and incremental runs skip a file whose content did not change.
 - Hidden files and folders (names starting with `.`) are skipped. Symbolic links are never followed, so a link cannot lead the walk out of the folder. Files over 8 MiB, empty files, and files that are not UTF-8 text (a NUL byte, or invalid UTF-8) are skipped too. The run reports how many.
-- An empty folder is an error and not an empty source, since indexing it would remove everything the source held; a crawler output folder that lost its `metadata.json` looks the same, and the message says so.
+- A folder that exists and holds no indexable file is an empty source: indexing it removes what that source held and touches no other source. A folder that does not exist, or cannot be read, is an error and changes nothing. A folder whose files are all left out on purpose (empty, not text, over the size limit) is an error too, because that looks like a broken folder rather than an emptied one. If part of the tree vanishes while the folder is being listed, what the index holds below it is kept until a complete listing confirms it is gone.
 
 #### Documents
 

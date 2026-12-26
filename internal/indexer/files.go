@@ -75,17 +75,18 @@ type sourceFile struct {
 // next to an open document. Symbolic links are never followed or listed, so a link inside
 // the folder cannot lead the walk outside it.
 //
-// An error is only tolerated for something that has disappeared since the walk reached it.
-// Any other failure, such as an unreadable subfolder, stops the scan: a listing that
-// silently lacks part of the tree would make the index treat the missing documents as
-// deleted and remove them.
-func scanFiles(root string, exclude []string) ([]sourceFile, skipCounts, error) {
+// A path that disappears while the walk reaches it is tolerated and returned as a gap, so
+// the caller can tell a complete listing from one that lacks part of the tree. Any other
+// failure, such as an unreadable subfolder, stops the scan: a listing that silently lacks
+// part of the tree would make the index treat the missing documents as deleted and remove
+// them.
+func scanFiles(root string, exclude []string) ([]sourceFile, skipCounts, []string, error) {
 	listing, err := local.Scan(context.Background(), root, local.Options{Match: matchSourceFile, Exclude: exclude})
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, fmt.Errorf("source folder does not exist: %s", root)
+			return nil, nil, nil, fmt.Errorf("source folder does not exist: %s", root)
 		}
-		return nil, nil, fmt.Errorf("scan source folder %s: %w", root, err)
+		return nil, nil, nil, fmt.Errorf("scan source folder %s: %w", root, err)
 	}
 
 	skips := skipCounts{}
@@ -98,7 +99,7 @@ func scanFiles(root string, exclude []string) ([]sourceFile, skipCounts, error) 
 		files = append(files, sourceFile{RelPath: item.Key, ModTime: item.ModTime})
 	}
 
-	return files, skips, nil
+	return files, skips, listing.Gaps, nil
 }
 
 // matchSourceFile says whether a file name is something a files source reads, and the
@@ -150,18 +151,14 @@ func PreflightFiles(folder string, exclude ...string) (*PreflightSummary, error)
 		return nil, fmt.Errorf("resolve source folder %q: %w", folder, err)
 	}
 
-	files, skips, err := scanFiles(absFolder, exclude)
+	files, skips, _, err := scanFiles(absFolder, exclude)
 	if err != nil {
 		return nil, err
 	}
 
-	// An empty folder is far more likely a mistake than an intent to index nothing, and
-	// indexing it would remove everything the source held before. A folder of crawler
-	// output that lost its metadata.json looks like this too, so the message says so.
-	if len(files) == 0 {
-		return nil, fmt.Errorf("no Markdown, text or document files found in %s (a folder of crawler output needs a %s; the source type can be set with id:type=folder)", absFolder, MetadataFileName)
-	}
-
+	// A folder that was read and holds nothing indexable is a valid source: indexing it
+	// clears what the source held, which is what emptying a folder means. A folder that
+	// cannot be read at all fails the scan above instead.
 	return &PreflightSummary{FolderPath: absFolder, PageCount: len(files), MarkdownChecked: len(files), SkippedFiles: skips.total()}, nil
 }
 
@@ -174,9 +171,11 @@ func PreflightFiles(folder string, exclude ...string) (*PreflightSummary, error)
 // the scan and the open, is a failure of that item only. Its earlier version stays in the
 // index (it is listed in Retained), the other files refresh, and the next run reads it
 // again. Dropping it from the corpus instead would make the index delete its document over
-// a permission error, an unplugged drive or an editor's save-by-rename. A corpus with no
-// documents and nothing retained is rejected for the same reason: a folder emptied since
-// the preflight must not wipe what the source held.
+// a permission error, an unplugged drive or an editor's save-by-rename.
+//
+// A corpus is empty without being an error when the folder was read and lists nothing: the
+// source then ends up empty. When part of the tree vanished during the walk, the corpus
+// lists those gaps so the caller keeps what the index holds below them.
 //
 // Files are opened through a local.Root on the source folder, which refuses any path that
 // resolves outside it, symbolic links included. The scan already skips links, so this
@@ -185,7 +184,7 @@ func PreflightFiles(folder string, exclude ...string) (*PreflightSummary, error)
 func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, opts LoadOptions) (Corpus, error) {
 	chunkSize, overlap = normalizeChunking(chunkSize, overlap)
 
-	files, skips, err := scanFiles(source.Folder, opts.Exclude)
+	files, skips, gaps, err := scanFiles(source.Folder, opts.Exclude)
 	if err != nil {
 		return Corpus{}, err
 	}
@@ -286,9 +285,13 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 		})
 	}
 
-	// A source whose every item failed in isolation still has something to report: the
-	// caller keeps what the index holds for those items, so it is not an empty source.
-	if len(docs) == 0 && len(retained) == 0 {
+	// Files that were found but all left out on purpose, whether by the scan (over the size
+	// limit) or by the read (empty, not text), look more like a folder that broke than one
+	// that was emptied, so the run fails instead of clearing the source. A folder that
+	// lists and skips nothing was read and is empty, which is a valid corpus.
+	// The scan's own skips count, but links do not: a link is never a document, so a folder
+	// whose last regular file was removed is empty, not broken.
+	if len(files)+skips.total()-skips[extract.ReasonLink] > 0 && len(docs) == 0 && len(retained) == 0 {
 		return Corpus{}, fmt.Errorf("no indexable files in source folder %s (%d files were empty, not text, unreadable as documents, or over the size limit)", source.Folder, skips.total())
 	}
 
@@ -299,6 +302,7 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 		SkipReasons: skips.byName(),
 		Partial:     partial,
 		Retained:    retained,
+		Gaps:        gaps,
 	}, nil
 }
 

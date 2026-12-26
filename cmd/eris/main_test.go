@@ -73,7 +73,7 @@ func TestTheCommandIndexesAndFindsPDFs(t *testing.T) {
 	if exit != 0 || json.Unmarshal([]byte(out), &found) != nil {
 		t.Fatalf("query exit = %d, output:\n%s", exit, out)
 	}
-	if len(found.Results) != 1 || found.Results[0].DocumentID != "docs/guide.pdf" || found.Results[0].Title != "guide" || found.Results[0].SourceType != "files" {
+	if len(found.Results) != 1 || found.Results[0].DocumentID != "docs/guide.pdf" || found.Results[0].Title != "guide" || found.Results[0].SourceType != "folder" {
 		t.Fatalf("results = %+v, want the PDF page that holds the word", found.Results)
 	}
 }

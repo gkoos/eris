@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/gkoos/eris-connectors/acquire"
+	"github.com/gkoos/eris-connectors/local"
 	"github.com/gkoos/eris/internal/extract"
 )
 
@@ -74,155 +76,217 @@ type sourceFile struct {
 // next to an open document. Symbolic links are never followed or listed, so a link inside
 // the folder cannot lead the walk outside it.
 //
-// An error is only tolerated for something that has disappeared since the walk reached it.
-// Any other failure, such as an unreadable subfolder, stops the scan: a listing that
-// silently lacks part of the tree would make the index treat the missing documents as
-// deleted and remove them.
-func scanFiles(root string) ([]sourceFile, skipCounts, error) {
+// A path that disappears while the walk reaches it is tolerated and returned as a gap, so
+// the caller can tell a complete listing from one that lacks part of the tree. Any other
+// failure, such as an unreadable subfolder, stops the scan: a listing that silently lacks
+// part of the tree would make the index treat the missing documents as deleted and remove
+// them.
+func scanFiles(root string, exclude []string) ([]sourceFile, skipCounts, []string, error) {
+	listing, err := local.Scan(context.Background(), root, local.Options{Match: matchSourceFile, Exclude: exclude})
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, nil, fmt.Errorf("source folder does not exist: %s", root)
+		}
+		return nil, nil, nil, fmt.Errorf("scan source folder %s: %w", root, err)
+	}
+
 	skips := skipCounts{}
-
-	info, err := os.Stat(root)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil, fmt.Errorf("source folder does not exist: %s", root)
-		}
-		return nil, nil, fmt.Errorf("stat source folder %s: %w", root, err)
-	}
-	if !info.IsDir() {
-		return nil, nil, fmt.Errorf("source path is not a directory: %s", root)
+	for reason, count := range listing.Skipped {
+		skips[skipReasonOf(reason)] += count
 	}
 
-	var files []sourceFile
-
-	err = filepath.WalkDir(root, func(p string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if errors.Is(walkErr, fs.ErrNotExist) {
-				return nil
-			}
-			return walkErr
-		}
-		if p == root {
-			return nil
-		}
-
-		if strings.HasPrefix(entry.Name(), ".") {
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if entry.Type()&fs.ModeSymlink != 0 {
-			skips.add(extract.ReasonLink)
-			return nil
-		}
-
-		ext := extensionOf(entry.Name())
-		extractor, extracted := extract.Lookup(ext)
-		if entry.IsDir() || (!indexableExtensions[ext] && !extracted) {
-			return nil
-		}
-		if extracted && strings.HasPrefix(entry.Name(), "~$") {
-			return nil
-		}
-
-		entryInfo, err := entry.Info()
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		limit := int64(maxFileSize)
-		if extracted {
-			limit = extractor.MaxSize()
-		}
-		if !entryInfo.Mode().IsRegular() {
-			skips.add(extract.ReasonNotText)
-			return nil
-		}
-		if entryInfo.Size() > limit {
-			skips.add(extract.ReasonTooLarge)
-			return nil
-		}
-
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return err
-		}
-		files = append(files, sourceFile{RelPath: filepath.ToSlash(rel), ModTime: entryInfo.ModTime()})
-
-		return nil
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("scan source folder %s: %w", root, err)
+	files := make([]sourceFile, 0, len(listing.Items))
+	for _, item := range listing.Items {
+		files = append(files, sourceFile{RelPath: item.Key, ModTime: item.ModTime})
 	}
 
-	return files, skips, nil
+	return files, skips, listing.Gaps, nil
 }
 
-// PreflightSource checks a source with the preflight that fits its type.
-func PreflightSource(source Source) (*PreflightSummary, error) {
-	if source.Type == TypeFiles {
-		return PreflightFiles(source.Folder)
+// matchSourceFile says whether a file name is something a files source reads, and the
+// largest size it may have.
+func matchSourceFile(name string) (int64, bool) {
+	ext := extensionOf(name)
+	extractor, extracted := extract.Lookup(ext)
+	switch {
+	case extracted && strings.HasPrefix(name, "~$"):
+		return 0, false
+	case extracted:
+		return extractor.MaxSize(), true
+	case indexableExtensions[ext]:
+		return maxFileSize, true
+	default:
+		return 0, false
+	}
+}
+
+// skipReasonOf maps what the connector left out onto the reasons a run reports. A name that
+// is not valid UTF-8 cannot be stored as a document identity, so it counts as a file that
+// is not indexable text.
+func skipReasonOf(reason acquire.SkipReason) extract.Reason {
+	switch reason {
+	case acquire.SkipLink:
+		return extract.ReasonLink
+	case acquire.SkipTooLarge:
+		return extract.ReasonTooLarge
+	default:
+		return extract.ReasonNotText
+	}
+}
+
+// PreflightSource checks a source with the preflight that fits its type. The paths in exclude
+// are never read as documents.
+func PreflightSource(source Source, exclude []string) (*PreflightSummary, error) {
+	switch source.Type {
+	case TypeFile:
+		return PreflightFile(source.Folder, exclude...)
+	case TypeFolder:
+		return PreflightFiles(source.Folder, exclude...)
 	}
 
 	return Preflight(source.Folder)
 }
 
-// PreflightFiles checks a files source folder and counts what it holds.
-func PreflightFiles(folder string) (*PreflightSummary, error) {
+// PreflightFile checks a single-file source. A file that is absent or is not a regular file
+// is refused, so the source never reads as emptied: a file the user named is not a folder
+// whose listing can confirm its absence, and what the index holds for it stays.
+func PreflightFile(file string, exclude ...string) (*PreflightSummary, error) {
+	absFile, err := filepath.Abs(strings.TrimSpace(file))
+	if err != nil {
+		return nil, fmt.Errorf("resolve source file %q: %w", file, err)
+	}
+
+	_, files, skips, err := singleFile(absFile, exclude)
+	if err != nil {
+		return nil, err
+	}
+
+	return &PreflightSummary{FolderPath: absFile, PageCount: len(files), MarkdownChecked: len(files), SkippedFiles: skips.total()}, nil
+}
+
+// singleFile lists the one file of a single-file source, with the folder that holds it, which
+// is the root its read is confined to. A file over its size limit is counted and left out. A
+// file that exists but cannot be opened now (a permission or I/O error) is still listed, so
+// the read reports it as unreadable and the index keeps its earlier version.
+func singleFile(absFile string, exclude []string) (string, []sourceFile, skipCounts, error) {
+	dir, name := filepath.Split(absFile)
+	dir = filepath.Clean(dir)
+
+	info, statErr := os.Stat(absFile)
+	if statErr == nil && info.IsDir() {
+		return "", nil, nil, fmt.Errorf("source path is not a regular file: %s", absFile)
+	}
+
+	maxSize, ok := matchSourceFile(name)
+	if !ok {
+		return "", nil, nil, fmt.Errorf("source file %s is not a type that can be indexed", absFile)
+	}
+
+	if statErr == nil {
+		for _, owned := range exclude {
+			if ownedInfo, err := os.Stat(owned); err == nil && os.SameFile(info, ownedInfo) {
+				return "", nil, nil, fmt.Errorf("source file %s is the index's own file", absFile)
+			}
+		}
+	}
+
+	root, err := local.Open(dir)
+	if err != nil {
+		return "", nil, nil, fmt.Errorf("open the folder of source file %s: %w", absFile, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	handle, _, err := root.Open(name, maxSize)
+	skips := skipCounts{}
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil, nil, fmt.Errorf("source file does not exist: %s", absFile)
+	case errors.Is(err, local.ErrNotRegular):
+		return "", nil, nil, fmt.Errorf("source path is not a regular file: %s", absFile)
+	case errors.Is(err, local.ErrBadKey):
+		return "", nil, nil, fmt.Errorf("source path is not a file: %s", absFile)
+	case errors.Is(err, local.ErrTooLarge):
+		skips.add(extract.ReasonTooLarge)
+		return dir, nil, skips, nil
+	case err != nil && !isolatedPageFailure(err):
+		return "", nil, nil, fmt.Errorf("open source file %s: %w", absFile, err)
+	case err != nil:
+		return dir, []sourceFile{{RelPath: name}}, skips, nil
+	}
+	defer func() { _ = handle.Close() }()
+
+	stat, err := handle.Stat()
+	if err != nil {
+		return dir, []sourceFile{{RelPath: name}}, skips, nil
+	}
+
+	return dir, []sourceFile{{RelPath: name, ModTime: stat.ModTime()}}, skips, nil
+}
+
+// PreflightFiles checks a files source folder and counts what it holds, leaving out the
+// paths in exclude.
+func PreflightFiles(folder string, exclude ...string) (*PreflightSummary, error) {
 	absFolder, err := filepath.Abs(strings.TrimSpace(folder))
 	if err != nil {
 		return nil, fmt.Errorf("resolve source folder %q: %w", folder, err)
 	}
 
-	files, skips, err := scanFiles(absFolder)
+	files, skips, _, err := scanFiles(absFolder, exclude)
 	if err != nil {
 		return nil, err
 	}
 
-	// An empty folder is far more likely a mistake than an intent to index nothing, and
-	// indexing it would remove everything the source held before. A folder of crawler
-	// output that lost its metadata.json looks like this too, so the message says so.
-	if len(files) == 0 {
-		return nil, fmt.Errorf("no Markdown, text or document files found in %s (a folder of crawler output needs a %s; the source type can be set with id:type=folder)", absFolder, MetadataFileName)
-	}
-
+	// A folder that was read and holds nothing indexable is a valid source: indexing it
+	// clears what the source held, which is what emptying a folder means. A folder that
+	// cannot be read at all fails the scan above instead.
 	return &PreflightSummary{FolderPath: absFolder, PageCount: len(files), MarkdownChecked: len(files), SkippedFiles: skips.total()}, nil
 }
 
 // loadFiles reads a files source: one document per file, identified by its path below the
 // folder. Markdown and text files are read as text; other types go through the extractor
 // registered for their extension. A file that is not text, is empty, is over its size limit
-// or cannot be extracted is left out and counted with its reason, and one that vanished
-// between the scan and the read is simply gone.
+// or cannot be extracted is left out and counted with its reason.
 //
-// Every other read failure stops the run. Leaving the file out would drop its document from
-// the corpus, and the index removes documents the corpus no longer holds, so a permission
-// or I/O error would delete stored documents. A corpus with no documents at all is
-// rejected for the same reason: a folder emptied or made unreadable since the preflight
-// must not wipe what the source held.
+// A file that cannot be read at all, whether the read failed or the file vanished between
+// the scan and the open, is a failure of that item only. Its earlier version stays in the
+// index (it is listed in Retained), the other files refresh, and the next run reads it
+// again. Dropping it from the corpus instead would make the index delete its document over
+// a permission error, an unplugged drive or an editor's save-by-rename.
 //
-// Files are opened through an os.Root on the source folder, which refuses any path that
+// A corpus is empty without being an error when the folder was read and lists nothing: the
+// source then ends up empty. When part of the tree vanished during the walk, the corpus
+// lists those gaps so the caller keeps what the index holds below them.
+//
+// Files are opened through a local.Root on the source folder, which refuses any path that
 // resolves outside it, symbolic links included. The scan already skips links, so this
 // only matters if one is swapped in afterwards, and it keeps the containment from
 // depending on that earlier check.
 func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, opts LoadOptions) (Corpus, error) {
 	chunkSize, overlap = normalizeChunking(chunkSize, overlap)
 
-	files, skips, err := scanFiles(source.Folder)
+	rootDir := source.Folder
+	var files []sourceFile
+	var skips skipCounts
+	var gaps []string
+	var err error
+	if source.Type == TypeFile {
+		rootDir, files, skips, err = singleFile(source.Folder, opts.Exclude)
+	} else {
+		files, skips, gaps, err = scanFiles(source.Folder, opts.Exclude)
+	}
 	if err != nil {
 		return Corpus{}, err
 	}
 
-	root, err := os.OpenRoot(source.Folder)
+	root, err := local.Open(rootDir)
 	if err != nil {
-		return Corpus{}, fmt.Errorf("open source folder %s: %w", source.Folder, err)
+		return Corpus{}, fmt.Errorf("open source folder %s: %w", rootDir, err)
 	}
 	defer func() { _ = root.Close() }()
 
 	docs := make([]DocumentInput, 0, len(files))
 	var partial []PartialDocument
+	var retained []string
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return Corpus{}, err
@@ -233,31 +297,35 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 			switch {
 			case err != nil:
 				return Corpus{}, err
-			case outcome.gone:
-				continue
 			case outcome.reason != "":
 				skips.add(outcome.reason)
+				if isItemFailure(outcome.reason) {
+					retained = append(retained, source.ID+"/"+file.RelPath)
+				}
 				continue
 			}
 			if outcome.partial != nil {
 				partial = append(partial, *outcome.partial)
+				doc.Partial = true
 			}
 			docs = append(docs, doc)
 			continue
 		}
 
-		content, err := readConfined(root, file.RelPath)
+		content, err := root.ReadFile(file.RelPath, maxFileSize)
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			continue
-		case errors.Is(err, errTooLarge):
+		case errors.Is(err, local.ErrTooLarge):
 			skips.add(extract.ReasonTooLarge)
 			continue
-		case errors.Is(err, errSkipFile):
+		case errors.Is(err, local.ErrNotRegular):
 			skips.add(extract.ReasonNotText)
 			continue
+		case ctx.Err() != nil:
+			return Corpus{}, ctx.Err()
 		case err != nil:
-			return Corpus{}, fmt.Errorf("read %s in source folder %s: %w", file.RelPath, source.Folder, err)
+			skips.add(extract.ReasonUnreadable)
+			retained = append(retained, source.ID+"/"+file.RelPath)
+			continue
 		}
 		if !isText(content) {
 			skips.add(extract.ReasonNotText)
@@ -295,7 +363,7 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 			ID:          docID,
 			PageID:      file.RelPath,
 			SourceID:    source.ID,
-			SourceType:  TypeFiles,
+			SourceType:  source.Type,
 			Title:       title,
 			LocalPath:   file.RelPath,
 			ModifiedAt:  file.ModTime.UTC().Format(time.RFC3339),
@@ -306,7 +374,13 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 		})
 	}
 
-	if len(docs) == 0 {
+	// Files that were found but all left out on purpose, whether by the scan (over the size
+	// limit) or by the read (empty, not text), look more like a folder that broke than one
+	// that was emptied, so the run fails instead of clearing the source. A folder that
+	// lists and skips nothing was read and is empty, which is a valid corpus.
+	// The scan's own skips count, but links do not: a link is never a document, so a folder
+	// whose last regular file was removed is empty, not broken.
+	if len(files)+skips.total()-skips[extract.ReasonLink] > 0 && len(docs) == 0 && len(retained) == 0 {
 		return Corpus{}, fmt.Errorf("no indexable files in source folder %s (%d files were empty, not text, unreadable as documents, or over the size limit)", source.Folder, skips.total())
 	}
 
@@ -316,23 +390,35 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 		Skipped:     skips.total(),
 		SkipReasons: skips.byName(),
 		Partial:     partial,
+		Retained:    retained,
+		Gaps:        gaps,
 	}, nil
+}
+
+// isItemFailure tells a file the extractor could not read as a whole item from one that is
+// left out on purpose. A failed item says nothing about whether the document is still
+// wanted, so its earlier version is kept; an excluded one is gone from the index.
+func isItemFailure(reason extract.Reason) bool {
+	switch reason {
+	case extract.ReasonCorrupt, extract.ReasonEncrypted, extract.ReasonTimeout, extract.ReasonUnsupported, extract.ReasonUnreadable:
+		return true
+	default:
+		return false
+	}
 }
 
 // extractedOutcome says what became of an extractor-handled file that produced no document
 // or a partly complete one.
 type extractedOutcome struct {
-	// gone is set when the file vanished between the scan and the read.
-	gone bool
 	// reason is set when the file is left out.
 	reason  extract.Reason
 	partial *PartialDocument
 }
 
 // loadExtracted reads one document format through its extractor. A file the extractor cannot
-// read is a property of the file and is reported through the outcome; an error is returned
-// only when the file itself cannot be opened or read, or the run was cancelled.
-func loadExtracted(ctx context.Context, root *os.Root, source Source, file sourceFile, extractor extract.Extractor, chunkSize int, overlap int, opts LoadOptions) (DocumentInput, extractedOutcome, error) {
+// read, and one that cannot be opened or read at all, are properties of that file and are
+// reported through the outcome; an error is returned only when the run was cancelled.
+func loadExtracted(ctx context.Context, root *local.Root, source Source, file sourceFile, extractor extract.Extractor, chunkSize int, overlap int, opts LoadOptions) (DocumentInput, extractedOutcome, error) {
 	docID := source.ID + "/" + file.RelPath
 	modifiedAt := file.ModTime.UTC().Format(time.RFC3339)
 
@@ -341,34 +427,34 @@ func loadExtracted(ctx context.Context, root *os.Root, source Source, file sourc
 	// extracts every document every time.
 	if opts.Unchanged != nil && opts.Unchanged(docID, modifiedAt) {
 		return DocumentInput{
-			ID: docID, PageID: file.RelPath, SourceID: source.ID, SourceType: TypeFiles,
+			ID: docID, PageID: file.RelPath, SourceID: source.ID, SourceType: source.Type,
 			LocalPath: file.RelPath, ModifiedAt: modifiedAt, Unchanged: true,
 		}, extractedOutcome{}, nil
 	}
 
-	handle, size, err := openConfined(root, file.RelPath, extractor.MaxSize())
+	handle, size, err := root.Open(file.RelPath, extractor.MaxSize())
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return DocumentInput{}, extractedOutcome{gone: true}, nil
-	case errors.Is(err, errTooLarge):
+	case errors.Is(err, local.ErrTooLarge):
 		return DocumentInput{}, extractedOutcome{reason: extract.ReasonTooLarge}, nil
-	case errors.Is(err, errSkipFile):
+	case errors.Is(err, local.ErrNotRegular):
 		return DocumentInput{}, extractedOutcome{reason: extract.ReasonNotText}, nil
+	case ctx.Err() != nil:
+		return DocumentInput{}, extractedOutcome{}, ctx.Err()
 	case err != nil:
-		return DocumentInput{}, extractedOutcome{}, fmt.Errorf("read %s in source folder %s: %w", file.RelPath, source.Folder, err)
+		return DocumentInput{}, extractedOutcome{reason: extract.ReasonUnreadable}, nil
 	}
 	defer func() { _ = handle.Close() }()
 
 	// The section reader keeps an extractor inside the size that was checked, even if the
 	// file grows while it is being read. The watch tells a file that cannot be read from one
-	// that is bad: only the second is skipped.
+	// that is bad: the first is retained as unreadable, the second as the extractor's reason.
 	watch := &readWatch{r: io.NewSectionReader(handle, 0, size)}
 	result, err := extract.Run(ctx, extractor, watch, size, opts.Timeout)
 	if ctx.Err() != nil {
 		return DocumentInput{}, extractedOutcome{}, ctx.Err()
 	}
-	if readErr := watch.failure(); readErr != nil {
-		return DocumentInput{}, extractedOutcome{}, fmt.Errorf("read %s in source folder %s: %w", file.RelPath, source.Folder, readErr)
+	if watch.failure() != nil {
+		return DocumentInput{}, extractedOutcome{reason: extract.ReasonUnreadable}, nil
 	}
 	if err != nil {
 		return DocumentInput{}, extractedOutcome{reason: extract.ReasonOf(err)}, nil
@@ -403,7 +489,7 @@ func loadExtracted(ctx context.Context, root *os.Root, source Source, file sourc
 		ID:          docID,
 		PageID:      file.RelPath,
 		SourceID:    source.ID,
-		SourceType:  TypeFiles,
+		SourceType:  source.Type,
 		Title:       title,
 		LocalPath:   file.RelPath,
 		ModifiedAt:  modifiedAt,
@@ -455,66 +541,6 @@ func (w *readWatch) failure() error {
 	defer w.mu.Unlock()
 
 	return w.err
-}
-
-// errSkipFile marks a file that is left out on purpose: not a regular file, or too large.
-var errSkipFile = errors.New("file is not indexable")
-
-// errTooLarge is the oversized case of errSkipFile.
-var errTooLarge = fmt.Errorf("%w: file is over the size limit", errSkipFile)
-
-// openConfined opens one file below a root without leaving it and checks, on the opened
-// handle, that it is a regular file within the limit.
-func openConfined(root *os.Root, rel string, limit int64) (*os.File, int64, error) {
-	file, err := root.Open(filepath.FromSlash(rel))
-	if err != nil {
-		return nil, 0, err
-	}
-
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return nil, 0, err
-	}
-	if !info.Mode().IsRegular() {
-		_ = file.Close()
-		return nil, 0, errSkipFile
-	}
-	if info.Size() > limit {
-		_ = file.Close()
-		return nil, 0, errTooLarge
-	}
-
-	return file, info.Size(), nil
-}
-
-// readConfined reads one file below a root without leaving it. The size is checked on the
-// opened handle and the read is capped, so a file that grew since the scan cannot be read
-// whole either.
-func readConfined(root *os.Root, rel string) ([]byte, error) {
-	file, err := root.Open(filepath.FromSlash(rel))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errSkipFile
-	}
-
-	content, err := io.ReadAll(io.LimitReader(file, maxFileSize+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(content) > maxFileSize {
-		return nil, errTooLarge
-	}
-
-	return content, nil
 }
 
 // isText reports whether bytes look like text: valid UTF-8 with no NUL byte. A NUL near the

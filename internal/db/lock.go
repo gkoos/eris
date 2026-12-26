@@ -28,11 +28,25 @@ func AcquireLock(dbPath string, exclusive bool) (*Lock, error) {
 	return acquireLock(dbPath, exclusive, LockWait)
 }
 
+// AcquireWriterLock waits up to the busy timeout for the right to write to the index at
+// dbPath. Only one writer holds it at a time, so a check made against the stored data, such
+// as the embedding identity, is still true when the same run writes. It is a separate file
+// from the index lock, so queries are not blocked by it. Take the index lock first: every
+// caller does, which keeps the two from deadlocking.
+func AcquireWriterLock(dbPath string) (*Lock, error) {
+	return acquireLockFile(dbPath, ".writer.lock", true, LockWait)
+}
+
 func acquireLock(dbPath string, exclusive bool, timeout time.Duration) (*Lock, error) {
+	return acquireLockFile(dbPath, ".lock", exclusive, timeout)
+}
+
+func acquireLockFile(dbPath string, suffix string, exclusive bool, timeout time.Duration) (*Lock, error) {
 	dbPath = strings.TrimSpace(dbPath)
 	if dbPath == "" {
 		return nil, fmt.Errorf("db path is empty")
 	}
+	// Open derives its path the same way, so the lock and the database share one name.
 	absPath, err := filepath.Abs(dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("resolve db path %q: %w", dbPath, err)
@@ -41,7 +55,7 @@ func acquireLock(dbPath string, exclusive bool, timeout time.Duration) (*Lock, e
 		return nil, fmt.Errorf("create db parent directory: %w", err)
 	}
 
-	lockPath := absPath + ".lock"
+	lockPath := absPath + suffix
 	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0644)
 	if err != nil {
 		return nil, fmt.Errorf("open index lock file: %w", err)

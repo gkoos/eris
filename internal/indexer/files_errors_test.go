@@ -1,7 +1,7 @@
 package indexer
 
 import (
-	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,12 +31,12 @@ func TestScanFilesFailsOnAnUnreadableSubfolderInsteadOfListingLess(t *testing.T)
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "locked"), 0o755) })
 
 	// A listing without locked/inside.md would make the index delete that document.
-	if _, _, err := scanFiles(root); err == nil {
+	if _, _, _, err := scanFiles(root, nil); err == nil {
 		t.Fatal("an unreadable subfolder must stop the scan, not shrink the listing")
 	}
 }
 
-func TestLoadFilesFailsOnAnUnreadableFileInsteadOfDroppingItsDocument(t *testing.T) {
+func TestLoadFilesKeepsAFileThatCannotBeReadInsteadOfFailingTheRun(t *testing.T) {
 	skipIfPermissionsAreNotEnforced(t)
 
 	root := t.TempDir()
@@ -47,9 +47,25 @@ func TestLoadFilesFailsOnAnUnreadableFileInsteadOfDroppingItsDocument(t *testing
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o644) })
 
-	_, err := LoadSource(Source{ID: "notes", Type: TypeFiles, Folder: root}, 0, 0)
-	if err == nil || !strings.Contains(err.Error(), "locked.md") {
-		t.Fatalf("err = %v, want a failure naming the unreadable file", err)
+	corpus, err := LoadSource(Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0)
+	if err != nil {
+		t.Fatalf("one unreadable file must not stop the run: %v", err)
+	}
+	if len(corpus.Documents) != 1 || fmt.Sprint(corpus.Retained) != "[notes/locked.md]" {
+		t.Fatalf("documents = %d, retained = %v, want the readable file indexed and the locked one retained", len(corpus.Documents), corpus.Retained)
+	}
+	if corpus.SkipReasons["unreadable"] != 1 {
+		t.Fatalf("skip reasons = %v, want the locked file counted as unreadable", corpus.SkipReasons)
+	}
+}
+
+func TestLoadFilesFailsWhenEveryFileIsOversized(t *testing.T) {
+	root := t.TempDir()
+	writeSourceFile(t, root, "huge.md", strings.Repeat("a", maxFileSize+1))
+
+	_, err := LoadSource(Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0)
+	if err == nil || !strings.Contains(err.Error(), "no indexable files") {
+		t.Fatalf("err = %v, want a folder of only oversized files rejected, not cleared", err)
 	}
 }
 
@@ -62,59 +78,8 @@ func TestLoadFilesFailsWhenNothingIsIndexable(t *testing.T) {
 	if _, err := PreflightFiles(root); err != nil {
 		t.Fatalf("preflight: %v", err)
 	}
-	_, err := LoadSource(Source{ID: "notes", Type: TypeFiles, Folder: root}, 0, 0)
+	_, err := LoadSource(Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0)
 	if err == nil || !strings.Contains(err.Error(), "no indexable files") {
 		t.Fatalf("err = %v, want a corpus with no documents rejected", err)
-	}
-}
-
-func TestReadConfinedRefusesPathsThatLeaveTheRoot(t *testing.T) {
-	outside := t.TempDir()
-	writeSourceFile(t, outside, "secret.md", "# Secret")
-
-	root := t.TempDir()
-	writeSourceFile(t, root, "inside.md", "# Inside")
-	if err := os.Symlink(filepath.Join(outside, "secret.md"), filepath.Join(root, "link.md")); err != nil {
-		t.Skipf("cannot create symbolic links here: %v", err)
-	}
-	if err := os.Symlink(outside, filepath.Join(root, "linked-dir")); err != nil {
-		t.Skipf("cannot create directory links here: %v", err)
-	}
-
-	confined, err := os.OpenRoot(root)
-	if err != nil {
-		t.Fatalf("open root: %v", err)
-	}
-	defer func() { _ = confined.Close() }()
-
-	if content, err := readConfined(confined, "inside.md"); err != nil || !strings.Contains(string(content), "Inside") {
-		t.Fatalf("a file inside the root must be readable: %q, %v", content, err)
-	}
-
-	// These are the paths a link swapped in after the scan would produce. Neither may
-	// yield the outside file's content.
-	for _, rel := range []string{"link.md", "linked-dir/secret.md"} {
-		content, err := readConfined(confined, rel)
-		if err == nil || strings.Contains(string(content), "Secret") {
-			t.Fatalf("%s: read %q with err %v, want a refusal", rel, content, err)
-		}
-		if errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("%s: a refused escape must not look like a vanished file", rel)
-		}
-	}
-}
-
-func TestReadConfinedSkipsOversizedFilesThatGrewAfterTheScan(t *testing.T) {
-	root := t.TempDir()
-	writeSourceFile(t, root, "grew.txt", strings.Repeat("a", maxFileSize+1))
-
-	confined, err := os.OpenRoot(root)
-	if err != nil {
-		t.Fatalf("open root: %v", err)
-	}
-	defer func() { _ = confined.Close() }()
-
-	if _, err := readConfined(confined, "grew.txt"); !errors.Is(err, errSkipFile) {
-		t.Fatalf("err = %v, want errSkipFile", err)
 	}
 }

@@ -50,8 +50,8 @@ func TestSourceFilterRunsBeforeCandidatesAreTruncated(t *testing.T) {
 			}
 
 			got := resp.Results[0]
-			if got.SourceID != "weak" || got.SourceType != indexer.TypeConfluence {
-				t.Fatalf("source = %q (%q), want weak (%s)", got.SourceID, got.SourceType, indexer.TypeConfluence)
+			if got.SourceID != "weak" || got.SourceType != indexer.TypeConfluence2md {
+				t.Fatalf("source = %q (%q), want weak (%s)", got.SourceID, got.SourceType, indexer.TypeConfluence2md)
 			}
 		})
 	}

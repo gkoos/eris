@@ -3,13 +3,14 @@ module github.com/gkoos/eris
 go 1.26.12
 
 require (
+	github.com/gkoos/eris-connectors v1.1.0
 	github.com/glebarez/go-sqlite v1.23.0
-	github.com/klippa-app/go-pdfium v1.21.5
+	github.com/klippa-app/go-pdfium v1.22.0
 	github.com/spf13/viper v1.21.0
 	github.com/tetratelabs/wazero v1.12.0
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/sys v0.49.0
-	golang.org/x/text v0.44.0
+	golang.org/x/sys v0.50.0
+	golang.org/x/text v0.45.0
 )
 
 require (

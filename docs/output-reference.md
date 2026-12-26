@@ -63,6 +63,7 @@ Top-level fields:
 - `status`
 - `incremental`
 - `rebuild`
+- optional `scoped`: `true`, present only when the run was a `--scoped` refresh.
 - `dbPath`
 - `embedding`
 - `sources`
@@ -87,8 +88,9 @@ Nested fields:
 - `sources[].pageCount|checkedFiles`: pages and markdown files validated for that source. The top-level `pageCount` and `checkedFiles` total them.
 - optional `sources[].skippedFiles`: for a `files` source, the files left out because they are links, over their size limit, empty, not text, or documents the registered extractor could not read.
 - optional `sources[].skipReasons`: the same files counted by reason, an object such as `{"encrypted": 1, "no text": 2}`. The reasons are `link`, `too large`, `not text`, `no text`, `encrypted`, `corrupt`, `unsupported` and `timeout`. New reasons may be added.
+- optional `sources[].unreadableFiles`: files of the `encrypted`, `corrupt`, `unsupported`, `timeout` or `unreadable` reasons. Whatever the index already holds for them is kept instead of deleted. They are also counted in `skippedFiles`.
 - optional `sources[].partialDocuments`: documents that were indexed but not read completely, each with `path`, `reason`, `missing` and `total` (for example 2 of 5 pages missing). A partial document is not counted as skipped.
-- `documents.inserted|updated|skipped|deleted`: per-run document counters.
+- `documents.inserted|updated|skipped|deleted`: per-run document counters. With `--scoped`, `deleted` counts only documents of the listed sources.
 - `dbStats.runs|documents|chunks|embeddings`: DB aggregate counters.
 - `dbStats.vectorReady|vectorName|vectorCapability`: whether the index holds a usable vector channel, and which identity and capability it recorded.
 - `dbStats.embeddingModels`: per-identity counters (`name`, `dimension`, `chunks`).
@@ -117,7 +119,7 @@ Text output prints `removed <n> documents of source <id> from <db>` and `documen
 - `deleted`: documents removed
 - `remainingDocuments`: documents left across the other sources
 
-The command exits 2 for an unknown source id, a missing database, or when combined with a folder, `--source` or `--rebuild`.
+The command exits 2 for an unknown source id, a missing database, or when combined with a folder, `--source`, `--rebuild` or `--scoped`.
 
 ## Query Output
 

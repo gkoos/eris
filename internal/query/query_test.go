@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -725,6 +726,31 @@ func TestRunRejectsEmbeddingIdentityMismatch(t *testing.T) {
 	if len(results) == 0 {
 		t.Fatal("expected lexical results despite the embedding mismatch")
 	}
+}
+
+func TestRunReportsAnIdentityMismatchWithoutCallingTheEmbeddingService(t *testing.T) {
+	database := setupQueryTestDB(t)
+	seedQueryDocs(t, database)
+
+	down := &downProvider{Provider: embeddingtest.NewWithCaps("stub:other", 8, embedding.Caps{Semantic: true})}
+	_, _, err := Run(context.Background(), database, down, Request{Text: "banana", Mode: "hybrid", TopK: 5, CandidateK: 10})
+	if err == nil || !strings.Contains(err.Error(), "embedding mismatch") {
+		t.Fatalf("expected the embedding mismatch diagnostic, got %v", err)
+	}
+	if down.calls != 0 {
+		t.Fatalf("the embedding service was called %d times for an index that cannot serve the query", down.calls)
+	}
+}
+
+// downProvider fails every query embedding and counts the calls.
+type downProvider struct {
+	*embeddingtest.Provider
+	calls int
+}
+
+func (p *downProvider) Embed(context.Context, embedding.Kind, []string) ([][]float32, error) {
+	p.calls++
+	return nil, errors.New("embedding service unavailable")
 }
 
 func TestRunRejectsVectorModeWithoutEmbeddings(t *testing.T) {

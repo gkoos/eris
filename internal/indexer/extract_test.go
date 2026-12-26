@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -72,7 +73,7 @@ func registerStub(t *testing.T, max int64) *int {
 func loadStubSource(t *testing.T, root string, opts LoadOptions) (Corpus, error) {
 	t.Helper()
 
-	return LoadSourceWith(context.Background(), Source{ID: "docs", Type: TypeFiles, Folder: root}, 0, 0, opts)
+	return LoadSourceWith(context.Background(), Source{ID: "docs", Type: TypeFolder, Folder: root}, 0, 0, opts)
 }
 
 func documentByPath(t *testing.T, corpus Corpus, rel string) DocumentInput {
@@ -103,7 +104,7 @@ func TestLoadFilesReadsRegisteredDocumentTypes(t *testing.T) {
 	}
 
 	doc := documentByPath(t, corpus, "sub/report.stub")
-	if doc.ID != "docs/sub/report.stub" || doc.PageID != "sub/report.stub" || doc.SourceID != "docs" || doc.SourceType != TypeFiles {
+	if doc.ID != "docs/sub/report.stub" || doc.PageID != "sub/report.stub" || doc.SourceID != "docs" || doc.SourceType != TypeFolder {
 		t.Fatalf("identity = %+v, want the id to follow the path like any files document", doc)
 	}
 	if doc.Title != "report" || doc.ModifiedAt == "" || doc.Unchanged {
@@ -159,13 +160,94 @@ func TestLoadFilesSkipsDocumentsThatCannotBeExtracted(t *testing.T) {
 	}
 }
 
-func TestLoadFilesFailsWhenEveryDocumentIsSkipped(t *testing.T) {
+func TestLoadFilesListsFailedItemsAsRetainedAndExcludedOnesNot(t *testing.T) {
+	registerStub(t, 1<<20)
+	root := t.TempDir()
+	writeSourceFile(t, root, "good.stub", "Page 1|words")
+	writeSourceFile(t, root, "panics.stub", "PANIC")
+	writeSourceFile(t, root, "locked.stub", "ENCRYPTED")
+	writeSourceFile(t, root, "blank.stub", "EMPTY")
+	writeSourceFile(t, root, "slow.md", "# fine")
+
+	corpus, err := loadStubSource(t, root, LoadOptions{})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := []string{"docs/locked.stub", "docs/panics.stub"}
+	got := append([]string(nil), corpus.Retained...)
+	sort.Strings(got)
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("retained = %v, want %v: failed items are kept, an empty document is not", got, want)
+	}
+}
+
+func TestLoadFilesRetainsAFileThatVanishesBeforeItIsOpened(t *testing.T) {
+	registerStub(t, 1<<20)
+	root := t.TempDir()
+	writeSourceFile(t, root, "kept.stub", "Page 1|words")
+	writeSourceFile(t, root, "gone.stub", "Page 1|words")
+
+	// The store is asked about a file just before it is opened, which is the moment an
+	// editor's save-by-rename can leave nothing there.
+	vanish := func(documentID string, _ string) bool {
+		if documentID == "docs/gone.stub" {
+			if err := os.Remove(filepath.Join(root, "gone.stub")); err != nil {
+				t.Error(err)
+			}
+		}
+
+		return false
+	}
+
+	corpus, err := loadStubSource(t, root, LoadOptions{Unchanged: vanish})
+	if err != nil {
+		t.Fatalf("a vanished file must not stop the run: %v", err)
+	}
+	if len(corpus.Documents) != 1 || fmt.Sprint(corpus.Retained) != "[docs/gone.stub]" {
+		t.Fatalf("documents = %d, retained = %v, want the vanished file kept for the next refresh", len(corpus.Documents), corpus.Retained)
+	}
+}
+
+func TestLoadFilesStillAbortsWhenCancelledWhileOpeningTheLastFile(t *testing.T) {
+	registerStub(t, 1<<20)
+	root := t.TempDir()
+	writeSourceFile(t, root, "only.stub", "Page 1|words")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cancelAndVanish := func(string, string) bool {
+		cancel()
+		if err := os.Remove(filepath.Join(root, "only.stub")); err != nil {
+			t.Error(err)
+		}
+
+		return false
+	}
+
+	_, err := LoadSourceWith(ctx, Source{ID: "docs", Type: TypeFolder, Folder: root}, 0, 0, LoadOptions{Unchanged: cancelAndVanish})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled instead of an unreadable file", err)
+	}
+}
+
+func TestLoadFilesFailsWhenNothingIsReadableAndNothingIsRetained(t *testing.T) {
+	registerStub(t, 1<<20)
+	root := t.TempDir()
+	writeSourceFile(t, root, "empty.stub", "")
+
+	if _, err := loadStubSource(t, root, LoadOptions{}); err == nil || !strings.Contains(err.Error(), "no indexable files") {
+		t.Fatalf("err = %v, want a folder with nothing readable rejected", err)
+	}
+}
+
+func TestLoadFilesRetainsASourceWhoseOnlyItemFailed(t *testing.T) {
 	registerStub(t, 1<<20)
 	root := t.TempDir()
 	writeSourceFile(t, root, "locked.stub", "ENCRYPTED")
 
-	if _, err := loadStubSource(t, root, LoadOptions{}); err == nil || !strings.Contains(err.Error(), "no indexable files") {
-		t.Fatalf("err = %v, want a folder with nothing readable rejected as before", err)
+	corpus, err := loadStubSource(t, root, LoadOptions{})
+	if err != nil || len(corpus.Documents) != 0 || len(corpus.Retained) != 1 {
+		t.Fatalf("corpus = %+v, %v, want no documents and the failed item retained", corpus, err)
 	}
 }
 
@@ -312,7 +394,7 @@ func TestLoadFilesStopsWhenTheRunIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := LoadSourceWith(ctx, Source{ID: "docs", Type: TypeFiles, Folder: root}, 0, 0, LoadOptions{})
+	_, err := LoadSourceWith(ctx, Source{ID: "docs", Type: TypeFolder, Folder: root}, 0, 0, LoadOptions{})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want the cancellation returned and not turned into a skipped file", err)
 	}

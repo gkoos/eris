@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -18,6 +21,13 @@ type IndexRequest struct {
 	Sources []indexer.Source
 	DBPath  string
 	Rebuild bool
+	// Scoped limits what the run may delete to the documents of the listed sources. Without
+	// it the run is a full replacement: the index ends up holding exactly the listed sources
+	// and everything else is removed. A scoped run refreshes those sources, deletes what
+	// they no longer contain, and leaves every other source alone. It cannot be combined
+	// with Rebuild, and it is refused when it would change the index's embedding identity,
+	// because the vectors of the other sources would then no longer match.
+	Scoped bool
 	// Progress, when set, is called synchronously as the run advances. It must not
 	// block for long, because indexing waits for it.
 	Progress func(ProgressEvent)
@@ -26,6 +36,11 @@ type IndexRequest struct {
 	Provider embedding.Provider
 	// Embedding configures provider resolution when Provider is nil.
 	Embedding embedding.Options
+	// AttemptID is the caller's id for this attempt, recorded with every source's
+	// committed result. It defaults to the run id and is distinct from it: a caller that
+	// retries after an uncertain outcome reads it back to learn whether the attempt
+	// committed.
+	AttemptID string
 }
 
 // SourceResult is what one source contributed to an index run.
@@ -43,12 +58,23 @@ type SourceResult struct {
 	SkipReasons map[string]int
 	// PartialDocuments lists documents that were indexed with part of their content missing.
 	PartialDocuments []indexer.PartialDocument
+	// UnreadableFiles counts files that could not be read as a whole item. Whatever the
+	// index already holds for them is kept instead of being deleted.
+	UnreadableFiles int
+	// AttemptID, CompletedAt, Outcome and Warnings are the result committed for this source
+	// by the run, read back from what was stored.
+	AttemptID   string
+	CompletedAt string
+	Outcome     string
+	Warnings    []string
 }
 
 type IndexResponse struct {
-	Status              string
-	Incremental         bool
-	Rebuild             bool
+	Status      string
+	Incremental bool
+	Rebuild     bool
+	// Scoped reports that the run could only delete documents of the sources it listed.
+	Scoped              bool
 	DBPath              string
 	EmbeddingName       string
 	EmbeddingSource     string
@@ -77,18 +103,71 @@ type IndexResponse struct {
 }
 
 func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
-	sources, err := indexer.NormalizeSources(req.Sources)
-	if err != nil {
-		return nil, fmt.Errorf("index sources are invalid: %w", err)
-	}
 	dbPath := strings.TrimSpace(req.DBPath)
 	if dbPath == "" {
 		return nil, fmt.Errorf("index requires a non-empty --db path")
 	}
+	if req.Scoped && req.Rebuild {
+		return nil, fmt.Errorf("a scoped run cannot rebuild: a rebuild recreates the whole index")
+	}
+
+	// The index may live inside a source folder, and taking its lock creates that folder.
+	// A folder that does not exist is a mistake, not an empty source, so it is refused
+	// before anything can bring it into being.
+	for _, source := range req.Sources {
+		folder := strings.TrimSpace(source.Folder)
+		sourceType := strings.TrimSpace(source.Type)
+		if sourceType != "" && !indexer.IsIndexableType(sourceType) {
+			continue
+		}
+		if _, err := os.Stat(folder); folder != "" && errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("index preflight failed for source %q: source folder does not exist: %s", strings.TrimSpace(source.ID), folder)
+		}
+	}
+
+	// A rebuild deletes the database files, so it must be the only user; every
+	// other run shares the index with queries.
+	lock, err := db.AcquireLock(dbPath, req.Rebuild)
+	if err != nil {
+		return nil, fmt.Errorf("index lock failed: %w", err)
+	}
+	defer func() { _ = lock.Release() }()
+
+	// Runs that write take turns, so the committed types resolved below and the embedding
+	// identity checked later are still the stored ones when this run writes. A rebuild
+	// already has the index alone.
+	if !req.Rebuild {
+		writer, err := db.AcquireWriterLock(dbPath)
+		if err != nil {
+			return nil, fmt.Errorf("index writer lock failed: %w", err)
+		}
+		defer func() { _ = writer.Release() }()
+	}
+
+	// Types are resolved before normalisation infers one: a known source keeps the type it
+	// was committed with, and detection only ever sees a source that is new.
+	resolved, err := resolveCommittedTypes(ctx, dbPath, req.Sources, req.Rebuild)
+	if err != nil {
+		return nil, fmt.Errorf("index sources are invalid: %w", err)
+	}
+	sources, err := indexer.NormalizeSources(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("index sources are invalid: %w", err)
+	}
+	for _, source := range sources {
+		if !indexer.IsIndexableType(source.Type) {
+			return nil, fmt.Errorf("index sources are invalid: source %q has type %q, which this build cannot index yet", source.ID, source.Type)
+		}
+	}
+
+	owned, err := db.OwnedPaths(dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("index db path is invalid: %w", err)
+	}
 
 	sourceResults := make([]SourceResult, 0, len(sources))
 	for _, source := range sources {
-		summary, err := indexer.PreflightSource(source)
+		summary, err := indexer.PreflightSource(source, owned)
 		if err != nil {
 			return nil, fmt.Errorf("index preflight failed for source %q: %w", source.ID, err)
 		}
@@ -102,24 +181,27 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		})
 	}
 
-	// A rebuild deletes the database files, so it must be the only user; every
-	// other run shares the index with queries.
-	lock, err := db.AcquireLock(dbPath, req.Rebuild)
-	if err != nil {
-		return nil, fmt.Errorf("index lock failed: %w", err)
-	}
-	defer func() { _ = lock.Release() }()
-
+	// A rebuild builds its replacement beside the live index and swaps it in once every
+	// source has been read and published, so a failure leaves the live index as it was.
+	// The exclusive lock means a staged file already there is the leftover of a crashed run.
+	workPath := dbPath
+	published := false
 	if req.Rebuild {
-		// The WAL and shared-memory sidecars belong to the file being replaced.
-		for _, path := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				return nil, fmt.Errorf("index rebuild failed to recreate db file: %w", err)
-			}
+		workPath, err = db.StagedPath(dbPath)
+		if err != nil {
+			return nil, fmt.Errorf("index rebuild failed to resolve db path: %w", err)
 		}
+		if err := db.RemoveDatabaseFiles(workPath); err != nil {
+			return nil, fmt.Errorf("index rebuild failed to clear a leftover replacement: %w", err)
+		}
+		defer func() {
+			if !published {
+				_ = db.RemoveDatabaseFiles(workPath)
+			}
+		}()
 	}
 
-	database, err := db.Open(dbPath)
+	database, err := db.Open(workPath)
 	if err != nil {
 		return nil, fmt.Errorf("index db init failed: %w", err)
 	}
@@ -153,6 +235,12 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		embeddingName = embProvider.Name()
 	}
 
+	if req.Scoped {
+		if err := checkScopedEmbeddingIdentity(ctx, database, sources, embeddingName); err != nil {
+			return nil, err
+		}
+	}
+
 	// The header puts page metadata into the embedding input, so the store has to know
 	// which fields invalidate vectors when they move without the chunk text.
 	headerFields := db.EmbeddingHeader{
@@ -161,12 +249,15 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	}
 
 	// A rebuild starts from an empty database, so nothing is current and every file is read.
-	loadOptions := indexer.LoadOptions{Unchanged: func(documentID string, modifiedAt string) bool {
+	loadOptions := indexer.LoadOptions{Exclude: owned, Unchanged: func(documentID string, modifiedAt string) bool {
 		return db.DocumentCurrent(ctx, database, documentID, modifiedAt, embeddingName)
 	}}
 
 	var documents []indexer.DocumentInput
-	crawls := make([]indexer.CrawlInfo, 0, len(sources))
+	var retainedIDs []string
+	// crawls holds the crawl each exported-crawl source reported, by position in sources.
+	// Only those sources have crawl times, so a plain folder is never given a crawl.
+	crawls := make([]*indexer.CrawlInfo, len(sources))
 	var totalPages, totalChecked int
 	for i, source := range sources {
 		corpus, err := indexer.LoadSourceWith(ctx, source, indexer.DefaultChunkSize, indexer.DefaultChunkOverlap, loadOptions)
@@ -175,10 +266,9 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		}
 		documents = append(documents, corpus.Documents...)
 
-		// Only a crawl has crawl times, so a files source must not drag the combined
-		// last-success time to "unknown".
-		if source.Type == indexer.TypeConfluence {
-			crawls = append(crawls, corpus.Crawl)
+		if source.Type == indexer.TypeConfluence2md {
+			crawl := corpus.Crawl
+			crawls[i] = &crawl
 		}
 
 		// What was read can differ from what the preflight counted, because a file that
@@ -187,21 +277,34 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		sourceResults[i].SkippedFiles = corpus.Skipped
 		sourceResults[i].SkipReasons = corpus.SkipReasons
 		sourceResults[i].PartialDocuments = corpus.Partial
+		sourceResults[i].UnreadableFiles = len(corpus.Retained)
+		retainedIDs = append(retainedIDs, corpus.Retained...)
+
+		// Part of the tree vanished while it was listed, so the documents the index holds
+		// below it are neither confirmed nor deleted: they are kept like unreadable items
+		// and the next complete listing decides.
+		if len(corpus.Gaps) > 0 {
+			gapIDs, err := db.LiveDocumentIDsUnder(ctx, dbPath, source.ID, corpus.Gaps)
+			if err != nil {
+				return nil, fmt.Errorf("index ingestion failed for source %q: %w", source.ID, err)
+			}
+			sourceResults[i].UnreadableFiles += len(gapIDs)
+			retainedIDs = append(retainedIDs, gapIDs...)
+		}
 		totalPages += len(corpus.Documents)
 		totalChecked += sourceResults[i].CheckedFiles
 	}
-	crawl := combineCrawls(crawls)
-	crawl.PageCount = len(documents)
 
 	var inserted, updated, metadataUpdates, skipped, chunkWrites, embeddingWrites int
-
+	var stagedDocuments []stagedDocument
 	emit := func(event ProgressEvent) {
 		if req.Progress != nil {
 			req.Progress(event)
 		}
 	}
 	emit(ProgressEvent{Event: "start", Total: len(documents)})
-	keepIDs := make([]string, 0, len(documents))
+	keepIDs := make([]string, 0, len(documents)+len(retainedIDs))
+	keepIDs = append(keepIDs, retainedIDs...)
 	for i, doc := range documents {
 		keepIDs = append(keepIDs, doc.ID)
 		if doc.Unchanged {
@@ -216,6 +319,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			PageID:         doc.PageID,
 			SourceID:       doc.SourceID,
 			SourceType:     doc.SourceType,
+			Partial:        doc.Partial,
 			Title:          doc.Title,
 			LocalPath:      doc.LocalPath,
 			SpaceKey:       doc.SpaceKey,
@@ -263,10 +367,13 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			}, ch.Text))
 		}
 
-		status, written, err := db.UpsertDocumentWithChunks(ctx, database, docRecord, chunkRecords, embeddingName, headerFields)
+		// Nothing is written while documents are read and embedded: the plan only reads
+		// the store, and the vectors are held until every document is ready to publish.
+		plan, err := db.PlanDocument(ctx, database, docRecord, chunkRecords, embeddingName, headerFields)
 		if err != nil {
 			return nil, fmt.Errorf("index persistence failed for page %s: %w", doc.ID, err)
 		}
+		status := plan.Status
 		switch status {
 		case "inserted":
 			inserted++
@@ -277,79 +384,164 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		case "skipped":
 			skipped++
 		}
-		chunkWrites += written
 
-		if written > 0 && len(chunkRecords) > 0 && embProvider.Caps().Enabled() {
-			vectors, err := embProvider.Embed(ctx, embedding.KindDocument, chunkTexts)
-			if err != nil {
-				return nil, fmt.Errorf("index embedding failed for page %s: %w", doc.ID, err)
-			}
-			recs := make([]db.EmbeddingRecord, 0, len(vectors))
-			for i, vec := range vectors {
-				if i >= len(chunkRecords) {
-					break
+		staged := stagedDocument{record: docRecord, chunks: chunkRecords, plan: plan}
+		if plan.Rewrites() {
+			chunkWrites += len(chunkRecords)
+			if len(chunkRecords) > 0 && embProvider.Caps().Enabled() {
+				vectors, err := embProvider.Embed(ctx, embedding.KindDocument, chunkTexts)
+				if err != nil {
+					return nil, fmt.Errorf("index embedding failed for page %s: %w", doc.ID, err)
 				}
-				recs = append(recs, db.EmbeddingRecord{
-					ChunkID:   chunkRecords[i].ID,
-					Name:      embProvider.Name(),
-					Dimension: len(vec),
-					Vector:    vec,
-				})
+				for i, vec := range vectors {
+					if i >= len(chunkRecords) {
+						break
+					}
+					staged.vectors = append(staged.vectors, db.EmbeddingRecord{
+						ChunkID:   chunkRecords[i].ID,
+						Name:      embProvider.Name(),
+						Dimension: len(vec),
+						Vector:    vec,
+					})
+				}
 			}
-			writtenEmbeddings, err := db.UpsertEmbeddings(ctx, database, recs)
-			if err != nil {
-				return nil, fmt.Errorf("index embedding persistence failed for page %s: %w", doc.ID, err)
-			}
-			embeddingWrites += writtenEmbeddings
+		}
+		if status != "skipped" {
+			stagedDocuments = append(stagedDocuments, staged)
 		}
 
 		emit(ProgressEvent{Event: "document", SourceID: doc.SourceID, DocumentID: doc.ID, Status: status, Done: i + 1, Total: len(documents)})
 	}
 
-	deleted, err := db.DeleteDocumentsNotIn(ctx, database, keepIDs)
-	if err != nil {
-		return nil, fmt.Errorf("index stale cleanup failed: %w", err)
+	if req.Rebuild && len(retainedIDs) > 0 {
+		// The replacement starts empty, so what the live index holds for an item that could
+		// not be read this time is carried over, as a refresh would have kept it.
+		if _, err := db.CopyRetainedDocuments(ctx, database, dbPath, retainedIDs, embeddingName); err != nil {
+			return nil, fmt.Errorf("index rebuild could not keep unreadable items: %w", err)
+		}
 	}
 
-	// Keep a single vector space per index, and record which identity produced it
-	// so query time can detect a mismatch instead of scoring zeros.
-	pruned := 0
-	if embProvider.Caps().Enabled() {
-		removed, err := db.DeleteEmbeddingsNotNamed(ctx, database, embProvider.Name())
+	var retainedVectors []db.EmbeddingRecord
+	if embProvider.Caps().Enabled() && len(retainedIDs) > 0 {
+		// Retained documents were not re-read, so the loop above never embedded them. Embed
+		// their stored text now, so the previous identity's vectors can be pruned at publish.
+		retainedVectors, err = embedStoredChunks(ctx, database, embProvider, embOptions.Context, retainedIDs)
 		if err != nil {
-			return nil, fmt.Errorf("index stale embedding cleanup failed: %w", err)
-		}
-		pruned = int(removed)
-
-		if err := db.RecordEmbeddingRun(ctx, database, run.ID, embProvider.Name(), embProvider.Dimension(), embProvider.Caps().Capability()); err != nil {
-			return nil, fmt.Errorf("index embedding run recording failed: %w", err)
+			return nil, err
 		}
 	}
 
-	if err := db.CompleteRun(ctx, database, run.ID); err != nil {
-		return nil, fmt.Errorf("index run completion failed: %w", err)
+	var deleted int64
+	var pruned int
+	var snapshot *db.CorpusSnapshot
+	var dbStats *db.Stats
+	attemptID := strings.TrimSpace(req.AttemptID)
+	if attemptID == "" {
+		attemptID = run.ID
 	}
+	// Everything the run changes is published in this one transaction, so a failure leaves
+	// the index exactly as it was: no document without its vectors, no source half refreshed.
+	err = db.InTransaction(ctx, database, func(tx *sql.Tx) error {
+		for _, staged := range stagedDocuments {
+			if err := db.ApplyDocumentPlan(ctx, tx, staged.record, staged.chunks, staged.plan); err != nil {
+				return fmt.Errorf("index persistence failed for page %s: %w", staged.record.ID, err)
+			}
+			written, err := db.UpsertEmbeddings(ctx, tx, staged.vectors)
+			if err != nil {
+				return fmt.Errorf("index embedding persistence failed for page %s: %w", staged.record.ID, err)
+			}
+			embeddingWrites += written
+		}
+		written, err := db.UpsertEmbeddings(ctx, tx, retainedVectors)
+		if err != nil {
+			return fmt.Errorf("index retained embedding persistence failed: %w", err)
+		}
+		embeddingWrites += written
 
-	// Record the crawl the index was built from, so a later report can show how
-	// stale the index is relative to the crawler output.
-	snapshot := db.CorpusSnapshot{
-		RunID:       run.ID,
-		StartedAt:   crawl.StartedAt,
-		CompletedAt: crawl.CompletedAt,
-		SucceededAt: crawl.SucceededAt,
-		Mode:        crawl.Mode,
-		SeedCount:   crawl.SeedCount,
-		PageCount:   crawl.PageCount,
-	}
-	if err := db.RecordCorpusSnapshot(ctx, database, run.ID, snapshot); err != nil {
-		return nil, fmt.Errorf("index corpus snapshot failed: %w", err)
-	}
-	// The recorded row derives IndexedAt from the run, so report the same value here.
-	snapshot.IndexedAt = run.StartedAt.UTC().Format(time.RFC3339Nano)
+		if req.Scoped {
+			sourceIDs := make([]string, 0, len(sources))
+			for _, source := range sources {
+				sourceIDs = append(sourceIDs, source.ID)
+			}
+			deleted, err = db.DeleteSourceDocumentsNotIn(ctx, tx, sourceIDs, keepIDs)
+		} else {
+			deleted, err = db.DeleteDocumentsNotIn(ctx, tx, keepIDs)
+		}
+		if err != nil {
+			return fmt.Errorf("index stale cleanup failed: %w", err)
+		}
 
-	dbStats, err := db.GetStats(ctx, database)
+		// Keep a single vector space per index, and record which identity produced it
+		// so query time can detect a mismatch instead of scoring zeros. A scoped run has
+		// already refused a different identity, so it has nothing to prune.
+		if embProvider.Caps().Enabled() {
+			if !req.Scoped {
+				removed, err := db.DeleteEmbeddingsNotNamed(ctx, tx, embProvider.Name())
+				if err != nil {
+					return fmt.Errorf("index stale embedding cleanup failed: %w", err)
+				}
+				pruned = int(removed)
+			}
+			if err := db.RecordEmbeddingRun(ctx, tx, run.ID, embProvider.Name(), embProvider.Dimension(), embProvider.Caps().Capability()); err != nil {
+				return fmt.Errorf("index embedding run recording failed: %w", err)
+			}
+		}
+
+		if err := db.CompleteRun(ctx, tx, run.ID); err != nil {
+			return fmt.Errorf("index run completion failed: %w", err)
+		}
+
+		if !req.Scoped {
+			ids := make([]string, 0, len(sources))
+			for _, source := range sources {
+				ids = append(ids, source.ID)
+			}
+			if err := db.DeleteSourceStatesNotIn(ctx, tx, ids); err != nil {
+				return fmt.Errorf("index stale source state cleanup failed: %w", err)
+			}
+		}
+
+		// Every listed source records its result, including one that changed nothing or
+		// holds no documents, so the caller can tell a checked source from one never run.
+		completedAt := time.Now().UTC().Format(time.RFC3339Nano)
+		indexedAt := run.StartedAt.UTC().Format(time.RFC3339Nano)
+		for i, source := range sources {
+			state := committedState(source, sourceResults[i], crawls[i], run.ID, attemptID, indexedAt, completedAt)
+			if err := db.RecordSourceState(ctx, tx, state); err != nil {
+				return fmt.Errorf("index source state failed for source %q: %w", source.ID, err)
+			}
+			sourceResults[i].AttemptID = state.AttemptID
+			sourceResults[i].CompletedAt = state.CompletedAt
+			sourceResults[i].Outcome = state.Outcome
+			sourceResults[i].Warnings = state.Warnings
+		}
+
+		snapshot, err = db.LatestCorpusSnapshot(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("index corpus snapshot failed: %w", err)
+		}
+
+		// Read inside the transaction, so a failure here rolls the publication back
+		// instead of reporting an error for a run that already committed.
+		dbStats, err = db.GetStats(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("index db stats failed: %w", err)
+		}
+
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("index db stats failed: %w", err)
+		return nil, err
+	}
+
+	if req.Rebuild {
+		if err := database.Close(); err != nil {
+			return nil, fmt.Errorf("index rebuild failed to close the replacement: %w", err)
+		}
+		if err := db.ReplaceDatabase(dbPath, workPath); err != nil {
+			return nil, fmt.Errorf("index rebuild failed to switch to the replacement: %w", err)
+		}
+		published = true
 	}
 
 	emit(ProgressEvent{Event: "finished", Done: len(documents), Total: len(documents), Summary: &ProgressSummary{
@@ -366,6 +558,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		Status:              "phase4-ready",
 		Incremental:         !req.Rebuild,
 		Rebuild:             req.Rebuild,
+		Scoped:              req.Scoped,
 		DBPath:              dbPath,
 		EmbeddingName:       embProvider.Name(),
 		EmbeddingSource:     embSource,
@@ -384,7 +577,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		ChunkWrites:         chunkWrites,
 		RunID:               run.ID,
 		DBStats:             dbStats,
-		Corpus:              &snapshot,
+		Corpus:              snapshot,
 	}, nil
 }
 
@@ -402,4 +595,166 @@ func resolveIndexProvider(injected embedding.Provider, options embedding.Options
 		return nil, embedding.Options{}, "", err
 	}
 	return resolution.Provider, resolution.Options, resolution.Source, nil
+}
+
+// stagedDocument is a document read and embedded but not yet written: the run publishes
+// every staged document in one transaction.
+type stagedDocument struct {
+	record  db.DocumentRecord
+	chunks  []db.ChunkRecord
+	plan    db.DocumentPlan
+	vectors []db.EmbeddingRecord
+}
+
+// committedState builds the result a run commits for one source. The outcome carries a
+// warning when an item failed in isolation or was only indexed in part: the source's
+// other items were still committed, but a caller should not treat the run as clean.
+func committedState(source indexer.Source, result SourceResult, crawl *indexer.CrawlInfo, runID, attemptID, indexedAt, completedAt string) db.SourceState {
+	warnings := []string{}
+	if result.UnreadableFiles > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d items could not be read; any earlier version in the index was kept", result.UnreadableFiles))
+	}
+	for _, partial := range result.PartialDocuments {
+		warnings = append(warnings, fmt.Sprintf("%s was indexed in part (%s)", partial.Path, partial.Reason))
+	}
+
+	state := db.SourceState{
+		SourceID:    source.ID,
+		Type:        source.Type,
+		RunID:       runID,
+		AttemptID:   attemptID,
+		IndexedAt:   indexedAt,
+		CompletedAt: completedAt,
+		Outcome:     db.OutcomeSuccess,
+		Warnings:    warnings,
+		HasFailures: result.UnreadableFiles > 0,
+	}
+	if len(warnings) > 0 {
+		state.Outcome = db.OutcomeSuccessWithWarnings
+	}
+	if crawl != nil {
+		state.Crawl = &db.SourceCrawl{
+			StartedAt: crawl.StartedAt, CompletedAt: crawl.CompletedAt, SucceededAt: crawl.SucceededAt,
+			Mode: crawl.Mode, SeedCount: crawl.SeedCount,
+		}
+	}
+
+	return state
+}
+
+// resolveCommittedTypes gives each source without a type the one the index already holds
+// for its id, so detection only runs for a source the index has never seen. An explicit
+// type that disagrees with the committed one is refused unless the run rebuilds, because
+// the stored documents were read as the old type. A missing or unreadable database means
+// nothing is committed; the run's own database checks report a real fault.
+func resolveCommittedTypes(ctx context.Context, dbPath string, sources []indexer.Source, rebuild bool) ([]indexer.Source, error) {
+	if rebuild {
+		return sources, nil
+	}
+	committed := committedSourceTypes(ctx, dbPath)
+
+	resolved := make([]indexer.Source, len(sources))
+	for i, source := range sources {
+		source.ID = strings.TrimSpace(source.ID)
+		source.Type = strings.TrimSpace(source.Type)
+		if known, ok := committed[source.ID]; ok {
+			switch {
+			case source.Type == "":
+				source.Type = known
+			case source.Type != known:
+				return nil, fmt.Errorf("source %q is a %s source in this index and cannot be indexed as %s; remove it with --remove-source or rebuild", source.ID, known, source.Type)
+			}
+		}
+		resolved[i] = source
+	}
+
+	return resolved, nil
+}
+
+// committedSourceTypes reads the source types stored in an existing index, and returns
+// nil when there is no index or it cannot be read.
+func committedSourceTypes(ctx context.Context, dbPath string) map[string]string {
+	if _, err := os.Stat(dbPath); err != nil {
+		return nil
+	}
+	database, err := db.Open(dbPath)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = database.Close() }()
+
+	types, err := db.SourceTypes(ctx, database)
+	if err != nil {
+		return nil
+	}
+
+	return types
+}
+
+// embedStoredChunks embeds the stored text of documents that were not re-read, with the
+// same header the indexing loop uses, and returns the vectors for the caller to publish.
+func embedStoredChunks(ctx context.Context, database *sql.DB, provider embedding.Provider, selection []string, documentIDs []string) ([]db.EmbeddingRecord, error) {
+	chunks, err := db.ChunksMissingEmbedding(ctx, database, documentIDs, provider.Name())
+	if err != nil {
+		return nil, fmt.Errorf("index retained chunk lookup failed: %w", err)
+	}
+
+	const batchSize = 64
+	var records []db.EmbeddingRecord
+	for start := 0; start < len(chunks); start += batchSize {
+		batch := chunks[start:min(start+batchSize, len(chunks))]
+		texts := make([]string, 0, len(batch))
+		for _, chunk := range batch {
+			texts = append(texts, embedding.DocumentText(selection, embedding.ContextFields{Title: chunk.Title, Space: chunk.Space, Section: chunk.Section}, chunk.Text))
+		}
+
+		vectors, err := provider.Embed(ctx, embedding.KindDocument, texts)
+		if err != nil {
+			return nil, fmt.Errorf("index retained embedding failed: %w", err)
+		}
+		for i, vector := range vectors {
+			if i >= len(batch) {
+				break
+			}
+			records = append(records, db.EmbeddingRecord{ChunkID: batch[i].ID, Name: provider.Name(), Dimension: len(vector), Vector: vector})
+		}
+	}
+
+	return records, nil
+}
+
+// checkScopedEmbeddingIdentity refuses a scoped run that would leave the index with vectors
+// of two identities, or with vectors for only some of its documents. Either one makes vector
+// and hybrid queries reject or under-serve the sources the run did not touch.
+func checkScopedEmbeddingIdentity(ctx context.Context, database *sql.DB, sources []indexer.Source, embeddingName string) error {
+	manifest, err := db.EmbeddingManifest(ctx, database)
+	if err != nil {
+		return fmt.Errorf("index embedding identity check failed: %w", err)
+	}
+
+	if embeddingName == "" {
+		if len(manifest.Names) > 0 {
+			return fmt.Errorf("a scoped run without embeddings would leave the sources it refreshes without the vectors %q the rest of the index holds; index every source or rebuild instead", manifest.Names[0])
+		}
+		return nil
+	}
+
+	for _, name := range manifest.Names {
+		if name != embeddingName {
+			return fmt.Errorf("a scoped run would mix embedding identities: the index holds vectors from %q and this run uses %q; index every source or rebuild instead", name, embeddingName)
+		}
+	}
+	sourceIDs := make([]string, 0, len(sources))
+	for _, source := range sources {
+		sourceIDs = append(sourceIDs, source.ID)
+	}
+	others, err := db.CountChunksOutsideSourcesWithoutEmbedding(ctx, database, sourceIDs, embeddingName)
+	if err != nil {
+		return fmt.Errorf("index embedding identity check failed: %w", err)
+	}
+	if others > 0 {
+		return fmt.Errorf("a scoped run would embed only the sources it refreshes: %d chunks of the other sources have no vectors from %q; index every source or rebuild instead", others, embeddingName)
+	}
+
+	return nil
 }

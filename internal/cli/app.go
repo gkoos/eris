@@ -100,12 +100,15 @@ func (a *App) runIndex(args []string) int {
 	dbPathFlag := fs.String("db", "", "Path to the SQLite database file (defaults to the input folder)")
 	configPath := registerConfigFlag(fs)
 	rebuild := fs.Bool("rebuild", false, "Recreate the database file before indexing")
+	scoped := fs.Bool("scoped", false, "Refresh only the listed sources and leave every other source in the index untouched; without it the listed sources replace the whole index")
 	jsonOutput := fs.Bool("json", false, "Emit machine-readable JSON output")
 	failIfStale := fs.Bool("fail-if-stale", false, "Exit non-zero when the crawl completed after this run started")
 	progress := fs.Bool("progress", false, "Write one JSON progress event per line to stderr while indexing")
 	skipEmbeddings := fs.Bool("skip-embeddings", false, "Store no embeddings and leave the vector channel empty")
-	var sourceSpecs stringListFlag
-	fs.Var(&sourceSpecs, "source", "Source to index as id=folder or id:type=folder (type confluence or files, detected when omitted); repeatable. Replaces the folder argument and the sources in the configuration file")
+	var sourceSpecs, onlyIDs stringListFlag
+	fs.Var(&sourceSpecs, "source", "Source to index as id=path or id:type=path (type file, folder or confluence2md, detected when omitted for a new source); repeatable. Replaces the folder argument and the sources in the configuration file")
+	fs.Var(&onlyIDs, "only", "Refresh only the configured source with this id; repeatable. Implies --scoped, and an id the configuration does not list is an error")
+	attemptID := fs.String("attempt-id", "", "Caller's id for this attempt, stored with each source's committed result (defaults to the run id)")
 	removeSource := fs.String("remove-source", "", "Remove every document of one source id from the index and exit; needs --db or db.path")
 	embeddingValues := &embeddingFlags{}
 	registerEmbeddingFlags(fs, embeddingValues)
@@ -144,8 +147,8 @@ func (a *App) runIndex(args []string) int {
 			fmt.Fprintln(os.Stderr, "index: --remove-source needs a source id")
 			return exitCodeInvalidUsage
 		}
-		if len(folders) > 0 || len(sourceSpecs) > 0 || *rebuild {
-			fmt.Fprintln(os.Stderr, "index: --remove-source cannot be combined with a folder, --source or --rebuild")
+		if len(folders) > 0 || len(sourceSpecs) > 0 || len(onlyIDs) > 0 || *rebuild || *scoped {
+			fmt.Fprintln(os.Stderr, "index: --remove-source cannot be combined with a folder, --source, --only, --rebuild or --scoped")
 			return exitCodeInvalidUsage
 		}
 		return a.runRemoveSource(*removeSource, *dbPathFlag, cfg.File.DBPath(), *jsonOutput)
@@ -158,7 +161,14 @@ func (a *App) runIndex(args []string) int {
 	}
 	options.Skip = options.Skip || *skipEmbeddings
 
-	sources, err := resolveIndexSources(folders, sourceSpecs, cfg.File.Sources)
+	if len(onlyIDs) > 0 {
+		*scoped = true
+	}
+	if *scoped && *rebuild {
+		fmt.Fprintln(os.Stderr, "index: --scoped cannot be combined with --rebuild")
+		return exitCodeInvalidUsage
+	}
+	sources, err := resolveIndexSources(folders, sourceSpecs, onlyIDs, *scoped, cfg.File.Sources)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "index: %v\n", err)
 		return exitCodeInvalidUsage
@@ -176,7 +186,9 @@ func (a *App) runIndex(args []string) int {
 		Progress:  progressWriter(*progress),
 		DBPath:    dbPath,
 		Rebuild:   *rebuild,
+		Scoped:    *scoped,
 		Embedding: options,
+		AttemptID: *attemptID,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "index: %v\n", err)
@@ -213,6 +225,9 @@ func (a *App) runIndex(args []string) int {
 			"runId":       indexResp.RunID,
 			"dbStats":     indexResp.DBStats,
 		}
+		if indexResp.Scoped {
+			payload["scoped"] = true
+		}
 		b, _ := json.MarshalIndent(payload, "", "  ")
 		fmt.Println(string(b))
 	} else {
@@ -225,6 +240,9 @@ func (a *App) runIndex(args []string) int {
 		for _, source := range indexResp.Sources {
 			if source.SkippedFiles > 0 {
 				fmt.Printf("  source %s: %d files skipped (%s)\n", source.ID, source.SkippedFiles, skipReasonText(source.SkipReasons))
+			}
+			if source.UnreadableFiles > 0 {
+				fmt.Printf("  source %s: %d files could not be read; any earlier version in the index was kept\n", source.ID, source.UnreadableFiles)
 			}
 			for _, partial := range source.PartialDocuments {
 				if partial.Total > 0 {
@@ -258,7 +276,7 @@ func (a *App) runIndex(args []string) int {
 		}
 	}
 
-	return staleExit("index", indexResp.Corpus, *failIfStale, reindexHint(sources, dbPath, *configPath))
+	return staleExit("index", indexResp.Corpus, *failIfStale, indexHint(sources, dbPath, *configPath, *scoped))
 }
 
 // embeddingFlags collects the shared embedding flag surface. Every flag maps to
@@ -824,6 +842,7 @@ func (a *App) runStats(args []string) int {
 	configPath := registerConfigFlag(fs)
 	jsonOutput := fs.Bool("json", false, "Emit machine-readable JSON stats")
 	failIfStale := fs.Bool("fail-if-stale", false, "Exit non-zero when the crawl completed after the index run started")
+	sourceID := fs.String("source", "", "Report only the latest committed result of this source (attempt id, completion time, outcome, warnings), read directly from the index")
 
 	if err := fs.Parse(args); err != nil {
 		return exitCodeInvalidUsage
@@ -846,6 +865,17 @@ func (a *App) runStats(args []string) int {
 	}
 
 	ctx := context.Background()
+	if flagNamesVisited(fs)["source"] {
+		if strings.TrimSpace(*sourceID) == "" {
+			fmt.Fprintln(os.Stderr, "stats: --source needs a source id")
+			return exitCodeInvalidUsage
+		}
+		if *failIfStale {
+			fmt.Fprintln(os.Stderr, "stats: --fail-if-stale checks the whole index and cannot be combined with --source")
+			return exitCodeInvalidUsage
+		}
+		return runSourceLookup(ctx, dbPath, *sourceID, *jsonOutput)
+	}
 	statsResp, err := service.Stats(ctx, dbPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "stats: %v\n", err)
@@ -911,6 +941,34 @@ func (a *App) runStats(args []string) int {
 	return staleExit("stats", stats.Corpus, *failIfStale, reindexHint(sourcesFromConfig(cfg.File.Sources), dbPath, *configPath))
 }
 
+// runSourceLookup prints the latest committed result of one source. It reads only that
+// record, so it answers even when the source holds no documents or the aggregate
+// statistics cannot be computed.
+func runSourceLookup(ctx context.Context, dbPath, sourceID string, jsonOutput bool) int {
+	resp, err := service.SourceState(ctx, dbPath, sourceID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "stats: %v\n", err)
+		return exitCodeInvalidUsage
+	}
+
+	if jsonOutput {
+		b, _ := json.MarshalIndent(resp, "", "  ")
+		fmt.Println(string(b))
+		return exitCodeOK
+	}
+
+	state := resp.Source
+	fmt.Printf("source %s (%s)\n", state.SourceID, state.Type)
+	fmt.Printf("attempt id: %s\n", state.AttemptID)
+	fmt.Printf("completed at: %s\n", state.CompletedAt)
+	fmt.Printf("outcome: %s\n", state.Outcome)
+	for _, warning := range state.Warnings {
+		fmt.Printf("warning: %s\n", warning)
+	}
+
+	return exitCodeOK
+}
+
 // staleExit reports a stale index and returns the exit code the command should use. A
 // timestamp that cannot be read is reported the same way: a corrupt record must not pass a
 // CI gate by looking fresh.
@@ -955,10 +1013,36 @@ func reindexHint(sources []indexer.Source, dbPath, configPath string) string {
 	return strings.Join(parts, " ")
 }
 
+// indexHint is the recovery command after an index run found the corpus stale. A scoped
+// run keeps its flag, because without it the listed sources would replace the whole index
+// and delete every source not named. The stale crawl may belong to a source the run did
+// not touch, so the scoped hint cannot name the sources to refresh and asks for one.
+func indexHint(sources []indexer.Source, dbPath, configPath string, scoped bool) string {
+	if !scoped {
+		return reindexHint(sources, dbPath, configPath)
+	}
+
+	hint := reindexHint(nil, dbPath, configPath)
+
+	return strings.Replace(hint, "<folder>", "--source <confluence-id>=<folder>", 1) + " --scoped"
+}
+
 // resolveIndexSources picks what to index: --source flags, then a folder argument, then
 // the sources in the configuration file, then the working directory. The first two
 // cannot be combined, because they would silently drop one or the other.
-func resolveIndexSources(folders, specs []string, configured []config.Source) ([]indexer.Source, error) {
+//
+// A refresh names its sources: only selects configured sources by id, and a scoped run
+// must have listed sources. Neither can reach the working directory, where an unknown or
+// missing selection would index whatever the process happens to be standing in. No
+// source type is inferred here, because the index may already hold one for the source.
+func resolveIndexSources(folders, specs, only []string, scoped bool, configured []config.Source) ([]indexer.Source, error) {
+	if len(only) > 0 {
+		if len(specs) > 0 || len(folders) > 0 {
+			return nil, errors.New("--only selects configured sources and cannot be combined with a folder argument or --source")
+		}
+		return selectConfiguredSources(only, configured)
+	}
+
 	if len(specs) > 0 {
 		if len(folders) > 0 {
 			return nil, errors.New("give either a folder argument or --source flags, not both")
@@ -980,14 +1064,60 @@ func resolveIndexSources(folders, specs []string, configured []config.Source) ([
 	}
 
 	if len(configured) > 0 {
-		sources := make([]indexer.Source, 0, len(configured))
-		for _, source := range configured {
-			sources = append(sources, indexer.Source{ID: source.ID, Type: source.Type, Folder: source.Path})
-		}
-		return normalizeSources(sources)
+		return normalizeSources(sourcesFromConfig(configured))
+	}
+
+	if scoped {
+		return nil, errors.New("--scoped needs the sources to refresh: give --source, --only or a folder, or list them in the configuration file")
 	}
 
 	return normalizeSources(indexer.SingleSource("."))
+}
+
+// selectConfiguredSources returns the configured sources with the given ids, in the order
+// asked for. An id the configuration does not hold is an error that names the ones it does.
+func selectConfiguredSources(ids []string, configured []config.Source) ([]indexer.Source, error) {
+	if len(configured) == 0 {
+		return nil, errors.New("--only needs sources in the configuration file, and it lists none")
+	}
+
+	all := make([]indexer.Source, 0, len(configured))
+	for _, source := range configured {
+		all = append(all, indexerSource(source))
+	}
+	// Normalised like a full run, so " docs " matches --only docs and a repeated id is
+	// rejected instead of one entry silently replacing the other.
+	all, err := normalizeSources(all)
+	if err != nil {
+		return nil, err
+	}
+
+	byID := make(map[string]indexer.Source, len(all))
+	known := make([]string, 0, len(all))
+	for _, source := range all {
+		byID[source.ID] = source
+		known = append(known, source.ID)
+	}
+
+	selected := make([]indexer.Source, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		source, ok := byID[id]
+		if !ok {
+			return nil, fmt.Errorf("--only %q is not a configured source (configured: %s)", id, strings.Join(known, ", "))
+		}
+		selected = append(selected, source)
+	}
+
+	return selected, nil
+}
+
+// indexerSource converts a configured source to the indexer's.
+func indexerSource(source config.Source) indexer.Source {
+	return indexer.Source{
+		ID: source.ID, Type: source.Type, Folder: source.Path,
+		Repository: source.Repository, Branch: source.Branch, Seeds: source.Seeds,
+	}
 }
 
 // sourcesFromConfig turns the configured sources into the list a re-index command
@@ -996,13 +1126,13 @@ func resolveIndexSources(folders, specs []string, configured []config.Source) ([
 func sourcesFromConfig(configured []config.Source) []indexer.Source {
 	sources := make([]indexer.Source, 0, len(configured))
 	for _, source := range configured {
-		sources = append(sources, indexer.Source{ID: source.ID, Type: source.Type, Folder: source.Path})
+		sources = append(sources, indexerSource(source))
 	}
 	return sources
 }
 
 func normalizeSources(sources []indexer.Source) ([]indexer.Source, error) {
-	normalized, err := indexer.NormalizeSources(sources)
+	normalized, err := indexer.NormalizeSourceIdentities(sources)
 	if err != nil {
 		return nil, fmt.Errorf("sources: %w", err)
 	}
@@ -1010,10 +1140,18 @@ func normalizeSources(sources []indexer.Source) ([]indexer.Source, error) {
 }
 
 // resolveIndexDBPath keeps the default database inside the indexed folder only when
-// there is one folder to put it in; several sources need an explicit location.
+// there is one folder to put it in; several sources, or a single file, need an explicit
+// location.
 func resolveIndexDBPath(sources []indexer.Source, dbPathFlag string, configuredPath string) (string, error) {
-	if len(sources) > 1 && strings.TrimSpace(dbPathFlag) == "" && strings.TrimSpace(configuredPath) == "" {
+	explicit := strings.TrimSpace(dbPathFlag) != "" || strings.TrimSpace(configuredPath) != ""
+	if len(sources) > 1 && !explicit {
 		return "", errors.New("indexing several sources needs --db or db.path, because there is no single folder to hold the database")
+	}
+	if sources[0].Folder == "" && !explicit {
+		return "", errors.New("a source without a local path needs --db or db.path, because there is no folder to hold the database")
+	}
+	if info, err := os.Stat(sources[0].Folder); !explicit && err == nil && !info.IsDir() {
+		return "", errors.New("indexing a single file needs --db or db.path, because there is no folder to hold the database")
 	}
 
 	return resolveDBPath(sources[0].Folder, dbPathFlag, configuredPath)
@@ -1092,8 +1230,17 @@ func sourceResultsJSON(results []service.SourceResult) []map[string]any {
 			"pageCount":    result.PageCount,
 			"checkedFiles": result.CheckedFiles,
 		}
+		if result.Outcome != "" {
+			entry["attemptId"] = result.AttemptID
+			entry["completedAt"] = result.CompletedAt
+			entry["outcome"] = result.Outcome
+			entry["warnings"] = result.Warnings
+		}
 		if result.SkippedFiles > 0 {
 			entry["skippedFiles"] = result.SkippedFiles
+		}
+		if result.UnreadableFiles > 0 {
+			entry["unreadableFiles"] = result.UnreadableFiles
 		}
 		if len(result.SkipReasons) > 0 {
 			entry["skipReasons"] = result.SkipReasons

@@ -253,7 +253,7 @@ func TestLoadReadsSources(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 sources:
   - id: engineering
-    type: confluence
+    type: confluence2md
     path: ./exports/eng
   - id: support
     path: ./exports/support
@@ -263,7 +263,7 @@ sources:
 	}
 
 	want := []Source{
-		{ID: "engineering", Type: "confluence", Path: "./exports/eng"},
+		{ID: "engineering", Type: "confluence2md", Path: "./exports/eng"},
 		{ID: "support", Path: "./exports/support"},
 	}
 	if !reflect.DeepEqual(cfg.File.Sources, want) {

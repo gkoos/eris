@@ -10,11 +10,39 @@ import (
 
 // Source types an index can read.
 const (
-	// TypeConfluence is a folder of crawler output with a metadata.json.
+	// TypeFile is a single local file.
+	TypeFile = "file"
+	// TypeFolder is a plain folder of Markdown and text files.
+	TypeFolder = "folder"
+	// TypeConfluence2md is a folder of crawler output with a metadata.json.
+	TypeConfluence2md = "confluence2md"
+	// TypeConfluence is a direct Confluence crawl.
 	TypeConfluence = "confluence"
-	// TypeFiles is a plain folder of Markdown and text files.
-	TypeFiles = "files"
+	// TypeGitHub is a GitHub repository branch.
+	TypeGitHub = "github"
 )
+
+// IsLocalType reports whether a type reads a local path. A local source retains an
+// earlier version of an item that fails to read; a remote one removes it.
+func IsLocalType(sourceType string) bool {
+	switch sourceType {
+	case TypeFile, TypeFolder, TypeConfluence2md:
+		return true
+	}
+
+	return false
+}
+
+// IsKnownType reports whether sourceType is one of the five source types.
+func IsKnownType(sourceType string) bool {
+	return IsLocalType(sourceType) || sourceType == TypeConfluence || sourceType == TypeGitHub
+}
+
+// IsIndexableType reports whether this build can read the type. The remote connectors
+// are not available yet.
+func IsIndexableType(sourceType string) bool {
+	return sourceType == TypeFile || sourceType == TypeFolder || sourceType == TypeConfluence2md
+}
 
 // DefaultSourceID names the source created for a single folder given without an id.
 const DefaultSourceID = "default"
@@ -29,9 +57,15 @@ var sourceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // Source is one folder an index is built from. Its id namespaces every document it
 // contributes, so two sources can hold pages with the same key without colliding.
 type Source struct {
-	ID     string
-	Type   string
+	ID   string
+	Type string
+	// Folder is the local path of a file, folder or confluence2md source.
 	Folder string
+	// Repository ("owner/name") and Branch identify a github source.
+	Repository string
+	Branch     string
+	// Seeds are the start URLs of a confluence crawl.
+	Seeds []string
 }
 
 // SingleSource is the source list for one folder passed without an id. Its type is
@@ -53,19 +87,59 @@ func ParseSourceSpec(spec string) (Source, error) {
 	return Source{ID: strings.TrimSpace(id), Type: strings.TrimSpace(sourceType), Folder: strings.TrimSpace(folder)}, nil
 }
 
-// detectType reads the type of a folder that was given none: a crawler output folder
-// carries a metadata.json, and anything else is a plain folder of files.
-func detectType(folder string) string {
-	if info, err := os.Stat(filepath.Join(folder, MetadataFileName)); err == nil && !info.IsDir() {
-		return TypeConfluence
+// DetectType reads the type of a new local path that was given none: a crawler output
+// folder carries a metadata.json, a regular file is a file, and anything else is a
+// plain folder. It must not run for a source whose type is already known.
+func DetectType(path string) string {
+	info, err := os.Stat(path)
+	if err == nil && !info.IsDir() {
+		return TypeFile
+	}
+	if info, err := os.Stat(filepath.Join(path, MetadataFileName)); err == nil && !info.IsDir() {
+		return TypeConfluence2md
 	}
 
-	return TypeFiles
+	return TypeFolder
+}
+
+// validateKind checks the fields a type needs and rejects those that belong to another.
+func validateKind(source Source) error {
+	local := IsLocalType(source.Type)
+	switch {
+	case local && source.Folder == "":
+		return fmt.Errorf("source %q has no path", source.ID)
+	case !local && source.Folder != "":
+		return fmt.Errorf("source %q of type %q takes no local path", source.ID, source.Type)
+	case source.Type != TypeGitHub && (source.Repository != "" || source.Branch != ""):
+		return fmt.Errorf("source %q of type %q takes no repository or branch", source.ID, source.Type)
+	case source.Type != TypeConfluence && len(source.Seeds) > 0:
+		return fmt.Errorf("source %q of type %q takes no crawl seeds", source.ID, source.Type)
+	case source.Type == TypeGitHub && (source.Repository == "" || source.Branch == ""):
+		return fmt.Errorf("source %q needs a repository and a branch", source.ID)
+	case source.Type == TypeConfluence && len(source.Seeds) == 0:
+		return fmt.Errorf("source %q needs at least one crawl seed", source.ID)
+	}
+
+	return nil
 }
 
 // NormalizeSources checks every source, detects the type of those that have none, and
-// returns the list with folders made absolute. An id may appear once.
+// returns the list with folders made absolute. An id may appear once. Detection is for a
+// source the index has never seen: a caller that may be refreshing a known source resolves
+// its committed type first, or uses NormalizeSourceIdentities and leaves the type to the
+// index service.
 func NormalizeSources(sources []Source) ([]Source, error) {
+	return normalizeSources(sources, true)
+}
+
+// NormalizeSourceIdentities does what NormalizeSources does except that a source without a
+// type keeps none, so nothing is inferred from the path before the index can say which
+// type the source already has.
+func NormalizeSourceIdentities(sources []Source) ([]Source, error) {
+	return normalizeSources(sources, false)
+}
+
+func normalizeSources(sources []Source, detect bool) ([]Source, error) {
 	if len(sources) == 0 {
 		return nil, fmt.Errorf("at least one source is required")
 	}
@@ -86,20 +160,34 @@ func NormalizeSources(sources []Source) ([]Source, error) {
 			return nil, fmt.Errorf("source id %q may only use letters, digits, '.', '_' and '-', and must start with a letter or digit", source.ID)
 		case seen[source.ID]:
 			return nil, fmt.Errorf("source id %q is used more than once", source.ID)
-		case source.Type != "" && source.Type != TypeConfluence && source.Type != TypeFiles:
+		case source.Type != "" && !IsKnownType(source.Type):
 			return nil, fmt.Errorf("source %q has unsupported type %q", source.ID, source.Type)
-		case source.Folder == "":
-			return nil, fmt.Errorf("source %q has no folder", source.ID)
 		}
 		seen[source.ID] = true
 
-		absolute, err := filepath.Abs(source.Folder)
-		if err != nil {
-			return nil, fmt.Errorf("resolve folder of source %q: %w", source.ID, err)
+		source.Repository = strings.TrimSpace(source.Repository)
+		source.Branch = strings.TrimSpace(source.Branch)
+		if source.Type == "" && detect {
+			if source.Folder == "" {
+				return nil, fmt.Errorf("source %q has no type and no path to detect one from", source.ID)
+			}
+			// Detection runs on the path as given, before it is made absolute.
+			source.Type = DetectType(source.Folder)
 		}
-		source.Folder = absolute
-		if source.Type == "" {
-			source.Type = detectType(absolute)
+		if source.Type != "" {
+			if err := validateKind(source); err != nil {
+				return nil, err
+			}
+		} else if source.Folder == "" {
+			return nil, fmt.Errorf("source %q has no path", source.ID)
+		}
+
+		if source.Folder != "" {
+			absolute, err := filepath.Abs(source.Folder)
+			if err != nil {
+				return nil, fmt.Errorf("resolve folder of source %q: %w", source.ID, err)
+			}
+			source.Folder = absolute
 		}
 
 		normalized = append(normalized, source)

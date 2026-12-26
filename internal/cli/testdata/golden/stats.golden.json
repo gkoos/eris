@@ -39,7 +39,7 @@
         "chunks": 1,
         "documents": 1,
         "id": "default",
-        "type": "confluence"
+        "type": "confluence2md"
       }
     ],
     "vectorCapability": "lexical",

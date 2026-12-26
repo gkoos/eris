@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +17,8 @@ func TestResolveIndexSourcesPrecedence(t *testing.T) {
 		name    string
 		folders []string
 		specs   []string
+		only    []string
+		scoped  bool
 		config  []config.Source
 		wantIDs []string
 		wantErr string
@@ -28,11 +32,18 @@ func TestResolveIndexSourcesPrecedence(t *testing.T) {
 		{name: "folder and flags conflict", folders: []string{"docs"}, specs: []string{"a=one"}, wantErr: "not both"},
 		{name: "malformed flag", specs: []string{"nofolder"}, wantErr: "id=folder"},
 		{name: "duplicate ids", specs: []string{"a=one", "a=two"}, wantErr: "more than once"},
+		{name: "only selects a configured source", only: []string{"two"}, config: []config.Source{{ID: "one", Path: "a"}, {ID: "two", Path: "b"}}, scoped: true, wantIDs: []string{"two"}},
+		{name: "only with an unknown id never reaches the working directory", only: []string{"typo"}, config: configured, scoped: true, wantErr: "not a configured source"},
+		{name: "only without configured sources never reaches the working directory", only: []string{"a"}, scoped: true, wantErr: "lists none"},
+		{name: "only matches a padded configured id", only: []string{"docs"}, config: []config.Source{{ID: " docs ", Path: "a"}}, scoped: true, wantIDs: []string{"docs"}},
+		{name: "only rejects duplicate configured ids", only: []string{"docs"}, config: []config.Source{{ID: "docs", Path: "a"}, {ID: " docs", Path: "b"}}, scoped: true, wantErr: "more than once"},
+		{name: "only conflicts with source flags", only: []string{"from-config"}, specs: []string{"a=one"}, config: configured, wantErr: "cannot be combined"},
+		{name: "a scoped run without sources never reaches the working directory", scoped: true, wantErr: "needs the sources to refresh"},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sources, err := resolveIndexSources(tc.folders, tc.specs, tc.config)
+			sources, err := resolveIndexSources(tc.folders, tc.specs, tc.only, tc.scoped, tc.config)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want one containing %q", err, tc.wantErr)
@@ -73,6 +84,21 @@ func TestResolveIndexDBPathNeedsAnExplicitDBForSeveralSources(t *testing.T) {
 	}
 }
 
+func TestResolveIndexDBPathNeedsAnExplicitDBForASingleFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "notes.md")
+	if err := os.WriteFile(file, []byte("# Notes\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	sources := []indexer.Source{{ID: "n", Folder: file}}
+
+	if _, err := resolveIndexDBPath(sources, "", ""); err == nil || !strings.Contains(err.Error(), "single file needs --db or db.path") {
+		t.Fatalf("err = %v, want a request for --db or db.path", err)
+	}
+	if got, err := resolveIndexDBPath(sources, "idx.db", ""); err != nil || !strings.HasSuffix(got, "idx.db") {
+		t.Fatalf("with --db: %q, %v", got, err)
+	}
+}
+
 func TestReindexHintNamesTheSources(t *testing.T) {
 	if got := reindexHint(nil, "idx.db", ""); got != "eris index <folder> --db idx.db" {
 		t.Fatalf("no sources: %q", got)
@@ -85,6 +111,20 @@ func TestReindexHintNamesTheSources(t *testing.T) {
 	want := "eris index --source a=one --source b=two --db idx.db"
 	if got != want {
 		t.Fatalf("several sources: %q, want %q", got, want)
+	}
+}
+
+func TestIndexHintKeepsAScopedRunScopedAndAsksForACrawl(t *testing.T) {
+	sources := []indexer.Source{{ID: "a", Folder: "one"}}
+	base := reindexHint(sources, "idx.db", "")
+
+	if got := indexHint(sources, "idx.db", "", false); got != base {
+		t.Fatalf("unscoped hint = %q, want %q", got, base)
+	}
+
+	want := "eris index --source <confluence-id>=<folder> --db idx.db --scoped"
+	if got := indexHint(sources, "idx.db", "", true); got != want {
+		t.Fatalf("scoped hint = %q, want %q", got, want)
 	}
 }
 

@@ -4,6 +4,7 @@ go 1.26.12
 
 require (
 	github.com/glebarez/go-sqlite v1.23.0
+	github.com/gkoos/eris-connectors v1.1.0
 	github.com/klippa-app/go-pdfium v1.21.5
 	github.com/spf13/viper v1.21.0
 	github.com/tetratelabs/wazero v1.12.0

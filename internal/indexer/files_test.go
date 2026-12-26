@@ -245,8 +245,8 @@ func TestPreflightFiles(t *testing.T) {
 		t.Fatalf("a file instead of a folder: err = %v", err)
 	}
 
-	_, err = PreflightFiles(t.TempDir())
-	if err == nil || !strings.Contains(err.Error(), MetadataFileName) {
-		t.Fatalf("an empty folder must be rejected with a hint about %s: %v", MetadataFileName, err)
+	summary, err = PreflightFiles(t.TempDir())
+	if err != nil || summary.PageCount != 0 {
+		t.Fatalf("an empty folder that can be read is a valid source: %+v, %v", summary, err)
 	}
 }

@@ -37,6 +37,39 @@ func OwnedPaths(dbPath string) ([]string, error) {
 	}, nil
 }
 
+// DocumentIDsUnder returns the ids of the documents a source holds whose local path is one of
+// paths or lies below one. A path of "." covers the whole source.
+func DocumentIDsUnder(ctx context.Context, database Executor, sourceID string, paths []string) ([]string, error) {
+	if isNilHandle(database) {
+		return nil, fmt.Errorf("database is nil")
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+
+	rows, err := database.QueryContext(ctx, `SELECT id, local_path FROM documents WHERE source_id = ? ORDER BY id`, sourceID)
+	if err != nil {
+		return nil, fmt.Errorf("list documents of source %q: %w", sourceID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var ids []string
+	for rows.Next() {
+		var id, localPath string
+		if err := rows.Scan(&id, &localPath); err != nil {
+			return nil, fmt.Errorf("read document of source %q: %w", sourceID, err)
+		}
+		for _, candidate := range paths {
+			if candidate == "." || localPath == candidate || strings.HasPrefix(localPath, candidate+"/") {
+				ids = append(ids, id)
+				break
+			}
+		}
+	}
+
+	return ids, rows.Err()
+}
+
 // RemoveDatabaseFiles deletes a database file and its write-ahead log and shared-memory
 // sidecars. Missing files are not an error.
 func RemoveDatabaseFiles(path string) error {

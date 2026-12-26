@@ -31,7 +31,7 @@ func TestScanFilesFailsOnAnUnreadableSubfolderInsteadOfListingLess(t *testing.T)
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "locked"), 0o755) })
 
 	// A listing without locked/inside.md would make the index delete that document.
-	if _, _, err := scanFiles(root, nil); err == nil {
+	if _, _, _, err := scanFiles(root, nil); err == nil {
 		t.Fatal("an unreadable subfolder must stop the scan, not shrink the listing")
 	}
 }

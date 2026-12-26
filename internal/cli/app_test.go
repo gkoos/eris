@@ -55,7 +55,7 @@ func TestRunIndexPreflightOKWithFolderBeforeFlags(t *testing.T) {
 
 func TestRunIndexPreflightFail(t *testing.T) {
 	app := newTestApp(t)
-	exit := app.Run([]string{"index", t.TempDir()})
+	exit := app.Run([]string{"index", filepath.Join(t.TempDir(), "missing")})
 	if exit != exitCodeInvalidUsage {
 		t.Fatalf("expected exit %d got %d", exitCodeInvalidUsage, exit)
 	}

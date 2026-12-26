@@ -314,6 +314,24 @@ func TestIndexReportsSkipReasonsAndPartialDocuments(t *testing.T) {
 	}
 }
 
+func TestIndexKeepsReportingAPartialDocumentOnTheNextRun(t *testing.T) {
+	registerStubFormat(t)
+	root := writeNotesFolder(t, map[string]string{"cut.stub": "P|some words\nPARTIAL"})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	request := IndexRequest{Sources: docSources(root), DBPath: dbPath, Provider: embeddingtest.New(8)}
+
+	for run := 1; run <= 2; run++ {
+		resp, err := Index(context.Background(), request)
+		if err != nil {
+			t.Fatalf("run %d: %v", run, err)
+		}
+		source := resp.Sources[0]
+		if len(source.PartialDocuments) != 1 || source.Outcome != db.OutcomeSuccessWithWarnings {
+			t.Fatalf("run %d: partial = %+v, outcome = %q, want the gap reported again", run, source.PartialDocuments, source.Outcome)
+		}
+	}
+}
+
 func TestIndexStopsWhenTheContextIsCancelled(t *testing.T) {
 	registerStubFormat(t)
 	root := writeNotesFolder(t, map[string]string{"a.stub": "P|words"})

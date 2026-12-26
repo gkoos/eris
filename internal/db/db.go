@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS documents (
   attachment_count INTEGER NOT NULL DEFAULT 0,
   comment_count INTEGER NOT NULL DEFAULT 0,
   blob_sha TEXT NOT NULL DEFAULT '',
+  partial INTEGER NOT NULL DEFAULT 0,
   content_hash TEXT NOT NULL,
   metadata_hash TEXT NOT NULL DEFAULT '',
   content TEXT NOT NULL DEFAULT '',
@@ -151,7 +152,7 @@ d.created_at, d.crawled_at, d.version, d.parent_id, d.link_out, c.section, c.sec
 // statements from drifting apart.
 const documentColumns = `page_id, title, local_path, space_key, source_url, canonical_url, host,
 last_modified_at, created_at, crawled_at, version, depth, parent_id, created_by_name, modified_by_name,
-is_seed, link_in, link_out, attachment_count, comment_count, source_id, source_type, blob_sha`
+is_seed, link_in, link_out, attachment_count, comment_count, source_id, source_type, blob_sha, partial`
 
 // schemaVersion identifies the schema this build writes. A database stamped with
 // another version is refused rather than upgraded in place: rebuilding from the
@@ -289,6 +290,9 @@ type DocumentRecord struct {
 	// BlobSHA is the git blob id of a github document, the key its next check compares.
 	// It is a string because a SHA does not fit the integer Version column.
 	BlobSHA string
+	// Partial marks a document the extractor could not read completely. It is never
+	// current, so every run reads it again and reports the gap.
+	Partial bool
 	// Content is the document text before chunking. It is written only when the text is,
 	// so a metadata-only update never touches it.
 	Content string
@@ -302,7 +306,7 @@ func (doc DocumentRecord) documentValues() []any {
 		doc.PageID, doc.Title, doc.LocalPath, doc.SpaceKey, doc.SourceURL, doc.CanonicalURL, doc.Host,
 		doc.LastModifiedAt, doc.CreatedAt, doc.CrawledAt, doc.Version, doc.Depth, doc.ParentID,
 		doc.CreatedByName, doc.ModifiedByName, doc.IsSeed, doc.LinkIn, doc.LinkOut, doc.Attachments,
-		doc.Comments, doc.SourceID, doc.SourceType, doc.BlobSHA,
+		doc.Comments, doc.SourceID, doc.SourceType, doc.BlobSHA, doc.Partial,
 	}
 }
 
@@ -945,12 +949,13 @@ func DocumentCurrent(ctx context.Context, database *sql.DB, documentID string, m
 	}
 
 	var stored string
+	var partial bool
 	var chunks int
 	err := database.QueryRowContext(ctx, `
-SELECT d.last_modified_at, (SELECT COUNT(*) FROM chunks WHERE document_id = d.id)
+SELECT d.last_modified_at, d.partial, (SELECT COUNT(*) FROM chunks WHERE document_id = d.id)
 FROM documents d
-WHERE d.id = ?`, documentID).Scan(&stored, &chunks)
-	if err != nil || stored != modifiedAt || chunks == 0 {
+WHERE d.id = ?`, documentID).Scan(&stored, &partial, &chunks)
+	if err != nil || stored != modifiedAt || chunks == 0 || partial {
 		return false
 	}
 	if strings.TrimSpace(embeddingName) == "" {
@@ -1447,6 +1452,17 @@ func RemoveSourceDocuments(ctx context.Context, database *sql.DB, sourceID strin
 		known, err := sourceCounts(ctx, tx)
 		if err != nil {
 			return SourceRemoval{}, err
+		}
+		// A source with a committed result but no documents can be removed too, so it is
+		// one of the ids worth naming.
+		states, err := ListSourceStates(ctx, tx)
+		if err != nil {
+			return SourceRemoval{}, err
+		}
+		for _, state := range states {
+			if _, ok := known[state.SourceID]; !ok {
+				known[state.SourceID] = 0
+			}
 		}
 		return SourceRemoval{Known: known}, ErrSourceNotFound
 	}

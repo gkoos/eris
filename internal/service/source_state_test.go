@@ -96,6 +96,38 @@ func TestFullRunDeletesTheStateOfUnlistedSources(t *testing.T) {
 	}
 }
 
+func TestSourceStateDoesNotCreateAMissingIndex(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "sub", "missing.db")
+
+	if _, err := SourceState(context.Background(), dbPath, "wiki"); err == nil {
+		t.Fatal("expected an error for a missing index")
+	}
+	if _, err := os.Stat(filepath.Dir(dbPath)); err == nil {
+		t.Fatal("the lookup created the index directory")
+	}
+}
+
+func TestRemoveSourceNamesASourceWithNoDocuments(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := db.Migrate(ctx, database); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if err := db.RecordSourceState(ctx, database, db.SourceState{SourceID: "empty", Type: "github", Outcome: db.OutcomeSuccess}); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	_ = database.Close()
+
+	_, err = RemoveSource(ctx, dbPath, "typo")
+	if err == nil || !strings.Contains(err.Error(), "empty") || strings.Contains(err.Error(), "index is empty") {
+		t.Fatalf("err = %v, want the stateful source named", err)
+	}
+}
+
 func TestSourceStateRefusesASourceWithNoCommittedResult(t *testing.T) {
 	notes := writeNotesFolder(t, map[string]string{"a.md": "# A\n\nbody"})
 	dbPath := filepath.Join(t.TempDir(), "index.db")

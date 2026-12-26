@@ -3,6 +3,7 @@ package indexerapi
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -37,6 +38,14 @@ func SourceStateOf(ctx context.Context, dbPath, sourceID string) (*SourceStateRe
 	absPath, err := filepath.Abs(dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("resolve db path %q: %w", dbPath, err)
+	}
+
+	// A lookup must not create what it reads: the lock and Open would both make files.
+	if _, err := os.Stat(absPath); err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("index %s does not exist", dbPath)
+		}
+		return nil, fmt.Errorf("read index %s: %w", dbPath, err)
 	}
 
 	lock, err := db.AcquireLock(absPath, false)

@@ -281,6 +281,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			PageID:         doc.PageID,
 			SourceID:       doc.SourceID,
 			SourceType:     doc.SourceType,
+			Partial:        doc.Partial,
 			Title:          doc.Title,
 			LocalPath:      doc.LocalPath,
 			SpaceKey:       doc.SpaceKey,

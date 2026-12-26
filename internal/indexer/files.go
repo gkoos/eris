@@ -245,6 +245,7 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 			}
 			if outcome.partial != nil {
 				partial = append(partial, *outcome.partial)
+				doc.Partial = true
 			}
 			docs = append(docs, doc)
 			continue

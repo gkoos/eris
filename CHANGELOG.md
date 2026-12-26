@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/gkoos/eris-connectors/compare/v1.0.0...v1.1.0) (2026-12-26)
+
+
+### Features
+
+* add rooted Open for extractor handles ([#4](https://github.com/gkoos/eris-connectors/issues/4)) ([9926566](https://github.com/gkoos/eris-connectors/commit/9926566c833e6670b45571a749131fa324c1439b))
+
 ## 1.0.0 (2026-12-26)
 
 

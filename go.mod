@@ -3,7 +3,7 @@ module github.com/gkoos/eris
 go 1.26.12
 
 require (
-	github.com/gkoos/eris-connectors v1.1.0
+	github.com/gkoos/eris-connectors v1.2.0
 	github.com/glebarez/go-sqlite v1.23.0
 	github.com/klippa-app/go-pdfium v1.22.0
 	github.com/spf13/viper v1.21.0
@@ -34,7 +34,3 @@ require (
 	modernc.org/memory v1.11.0 // indirect
 	modernc.org/sqlite v1.55.0 // indirect
 )
-
-// Local development only while the github connector is unreleased: remove this before the
-// change goes up for review, and pin the tagged module instead.
-replace github.com/gkoos/eris-connectors => ../eris-connectors

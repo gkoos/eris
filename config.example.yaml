@@ -21,13 +21,14 @@ db:
   # folder. With several sources there is no single folder, so set this or pass --db.
   path: ""
 
-# Folders to build one index from, each under its own id. A folder with a metadata.json
+# Sources to build one index from, each under its own id. A folder with a metadata.json
 # is crawler output (type confluence2md); any other folder is read as plain Markdown and
-# text files (type folder). The type is detected when omitted. Other types (file,
-# confluence with seeds, github with repository and branch) are validated but not
-# indexed by this build yet. Document
-# ids are prefixed with the source id, so two sources can hold pages with the same
-# key. A folder argument or --source flags replace this list for one run.
+# text files (type folder). The type is detected when omitted. A github source reads one
+# repository on one branch through the GitHub REST API and carries a repository and branch
+# instead of a path; its token is read from GITHUB_TOKEN, never from this file.
+# The direct Confluence crawler (type confluence with seeds) is validated but not indexed by
+# this build yet. Document ids are prefixed with the source id, so two sources can hold pages
+# with the same key. A folder argument or --source flags replace this list for one run.
 # sources:
 #   - id: engineering
 #     type: confluence2md
@@ -37,6 +38,10 @@ db:
 #   - id: notes
 #     type: folder
 #     path: ./my-notes
+#   - id: handbook
+#     type: github
+#     repository: acme/handbook
+#     branch: main
 
 embedding:
   # Provider id. bow-local (default) needs no network; use "list" with

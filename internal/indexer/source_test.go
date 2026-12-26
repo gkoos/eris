@@ -33,6 +33,25 @@ func TestParseSourceSpec(t *testing.T) {
 	}
 }
 
+func TestParseSourceSpecReadsAGitHubSource(t *testing.T) {
+	source, err := ParseSourceSpec(" docs : github = acme/docs@feature/x ")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if source.ID != "docs" || source.Type != TypeGitHub || source.Repository != "acme/docs" || source.Branch != "feature/x" {
+		t.Fatalf("source = %+v, want the repository and branch", source)
+	}
+	if source.Folder != "" {
+		t.Fatalf("folder = %q, a github source has no local path", source.Folder)
+	}
+
+	for _, spec := range []string{"docs:github=acme/docs", "docs:github=acme/docs@", "docs:github=@main"} {
+		if _, err := ParseSourceSpec(spec); err == nil || !strings.Contains(err.Error(), "owner/name@branch") {
+			t.Fatalf("spec %q: err = %v, want the expected form named", spec, err)
+		}
+	}
+}
+
 func TestNormalizeSourcesRejectsBadInput(t *testing.T) {
 	cases := map[string]struct {
 		sources []Source

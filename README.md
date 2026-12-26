@@ -88,7 +88,8 @@ eris stats --db ./output/eris.db --json
 
 ```text
 eris index [folder] [--db path] [--config file] [--rebuild] [--scoped] [--json] [--skip-embeddings]
-  [--fail-if-stale] [--source id[:type]=path ...] [--only id ...] [--attempt-id id] [--progress]
+  [--fail-if-stale] [--source id[:type]=path | id:github=owner/name@branch ...] [--only id ...]
+  [--attempt-id id] [--progress]
 eris query --q text
   [--db path] [--config file]
   [--mode hybrid|lexical|vector]
@@ -163,6 +164,33 @@ default and bounded by `--prior-strength`. Retrieval defaults — mode, fusion, 
 [docs/metadata.md](docs/metadata.md).
 
 See [docs/query-examples.md](docs/query-examples.md) for practical command patterns.
+
+### Indexing a GitHub Repository Branch
+
+A `github` source reads one repository on one branch through the GitHub REST API: no clone, no
+checkout and no git executable. It needs a database of its own location, because there is no
+source folder to hold it.
+
+```sh
+eris index --source docs:github=acme/handbook@main --db ./state/eris.db
+```
+
+The token, when the repository is private or the anonymous rate limit is too small, is read from
+`GITHUB_TOKEN`; `ERIS_GITHUB_API_URL` points the client at a GitHub Enterprise host. Neither
+belongs in a configuration file.
+
+A run resolves the branch to a commit and reads that commit only, so a branch that moves while the
+run is in progress cannot mix two trees. Each indexed file records its path and blob id, and the
+source records the commit it was read at:
+
+- An unchanged commit is a check, not a download: nothing is fetched, the source's result and
+  completion time are recorded against the new attempt, and the documents stay as they are.
+- Only files whose blob id changed are downloaded again. A path the tree no longer lists, or no
+  longer makes eligible, leaves the index.
+- A file that cannot be downloaded or extracted completely leaves the index and marks the source
+  as having failures, so the next sync compares the tree again and fetches it. Invalid credentials,
+  an unreachable repository or branch, a network outage and a tree that cannot be listed completely
+  fail the whole source, which keeps its previous documents and checkpoint.
 
 ### Configuration File
 
@@ -366,7 +394,19 @@ or list them under `sources:` in the configuration file (see `config.example.yam
 
 ### Source types
 
-A source has one of five types, set with `type:` in the configuration file or `--source id:type=path`: `file` (one file), `folder` (a folder of notes), `confluence2md` (crawler output, a folder with `metadata.json`), `confluence` (a direct crawl, `seeds:`) and `github` (`repository:` and `branch:`). Fields of another type are rejected. This build indexes `file`, `folder` and `confluence2md`; the others are refused with "cannot index yet". A `file` source indexes only the named Markdown, text or document file, as one document identified by its file name. A single file has no folder to hold the database, so it needs `--db` or `db.path`. A file that is missing, is a folder or is not a supported type is refused and the index is left as it was: a missing file is never read as an emptied source, so what the index holds for it is kept. A file that exists but cannot be read keeps its earlier indexed text, as in a folder. Without a type, a folder with `metadata.json` is `confluence2md`, a regular file is `file`, and anything else is `folder`; a source already in the index keeps its committed type, and naming a different one is an error unless you `--rebuild`.
+A source has one of five types, set with `type:` in the configuration file, `--source id:type=path`, or `--source id:github=owner/name@branch` for a repository: `file` (one file), `folder` (a folder of notes), `confluence2md` (crawler output, a folder with `metadata.json`), `confluence` (a direct crawl, `seeds:`) and `github` (`repository:` and `branch:`). Fields of another type are rejected. This build indexes `file`, `folder`, `confluence2md` and `github`; a `confluence` source is still refused with "cannot index yet". A `file` source indexes only the named Markdown, text or document file, as one document identified by its file name. A single file has no folder to hold the database, so it needs `--db` or `db.path`. A file that is missing, is a folder or is not a supported type is refused and the index is left as it was: a missing file is never read as an emptied source, so what the index holds for it is kept. A file that exists but cannot be read keeps its earlier indexed text, as in a folder. Without a type, a folder with `metadata.json` is `confluence2md`, a regular file is `file`, and anything else is `folder`; a source already in the index keeps its committed type, and naming a different one is an error unless you `--rebuild`.
+
+### GitHub sources
+
+A `github` source keeps its own checkpoint: the commit the source was last read at and whether
+an isolated file failed completely. A sync whose branch resolves to that commit skips the tree
+and downloads nothing, unless a file is still marked as failed, in which case the tree is
+compared again and the missing file fetched. `eris stats --source <id>` returns the commit SHA,
+the outcome and the warnings, so a caller can recover a result it never received. A tree that
+cannot be listed completely, invalid credentials, an unreachable repository or branch and a
+network outage fail the source instead, which keeps its documents and its checkpoint. A file
+that cannot be downloaded or extracted completely leaves the index, unlike a local file, which
+keeps its earlier text.
 
 ### Plain folders of files
 

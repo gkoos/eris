@@ -39,6 +39,8 @@ func TestResolveIndexSourcesPrecedence(t *testing.T) {
 		{name: "only rejects duplicate configured ids", only: []string{"docs"}, config: []config.Source{{ID: "docs", Path: "a"}, {ID: " docs", Path: "b"}}, scoped: true, wantErr: "more than once"},
 		{name: "only conflicts with source flags", only: []string{"from-config"}, specs: []string{"a=one"}, config: configured, wantErr: "cannot be combined"},
 		{name: "a scoped run without sources never reaches the working directory", scoped: true, wantErr: "needs the sources to refresh"},
+		{name: "a github source flag", specs: []string{"docs:github=acme/docs@main"}, wantIDs: []string{"docs"}},
+		{name: "a github source flag without a branch", specs: []string{"docs:github=acme/docs"}, wantErr: "owner/name@branch"},
 	}
 
 	for _, tc := range cases {

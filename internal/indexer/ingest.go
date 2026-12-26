@@ -3,12 +3,17 @@ package indexer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/gkoos/eris-connectors/local"
+	"github.com/gkoos/eris/internal/extract"
 )
 
 const (
@@ -208,6 +213,12 @@ func loadCorpus(source Source, chunkSize int, overlap int) (Corpus, error) {
 		return Corpus{}, err
 	}
 
+	root, err := local.Open(absFolder)
+	if err != nil {
+		return Corpus{}, fmt.Errorf("open input folder %s: %w", absFolder, err)
+	}
+	defer func() { _ = root.Close() }()
+
 	seeds := make(map[string]bool, len(meta.SeedPageIDs))
 	for _, id := range meta.SeedPageIDs {
 		seeds[strings.TrimSpace(id)] = true
@@ -220,6 +231,8 @@ func loadCorpus(source Source, chunkSize int, overlap int) (Corpus, error) {
 	sort.Strings(pageIDs)
 
 	docs := make([]DocumentInput, 0, len(pageIDs))
+	var retained []string
+	skips := skipCounts{}
 	for _, pageID := range pageIDs {
 		page := meta.Pages[pageID]
 		localPath := strings.TrimSpace(page.LocalPath)
@@ -227,21 +240,28 @@ func loadCorpus(source Source, chunkSize int, overlap int) (Corpus, error) {
 			return Corpus{}, fmt.Errorf("metadata.pages[%s].local_path is empty", pageID)
 		}
 
-		mdPath := filepath.Join(absFolder, filepath.FromSlash(localPath))
-		contentBytes, err := os.ReadFile(mdPath)
+		docID := pageID
+		if source.ID != "" {
+			docID = source.ID + "/" + pageID
+		}
+
+		contentBytes, err := root.ReadFile(filepath.ToSlash(localPath), 0)
 		if err != nil {
-			return Corpus{}, fmt.Errorf("read markdown file %s: %w", mdPath, err)
+			if !isolatedPageFailure(err) {
+				return Corpus{}, fmt.Errorf("read markdown file %s: %w", filepath.Join(absFolder, filepath.FromSlash(localPath)), err)
+			}
+			// The page exists but cannot be read now. It says nothing about whether the
+			// page is still wanted, so what the index holds for it is kept while the
+			// other pages refresh.
+			skips.add(extract.ReasonUnreadable)
+			retained = append(retained, docID)
+			continue
 		}
 
 		raw := string(contentBytes)
 		clean := normalizeContent(stripFrontMatter(raw))
 		sections := storedSections(splitSections(clean))
 		drafts := chunkSections(sections, chunkSize, overlap)
-
-		docID := pageID
-		if source.ID != "" {
-			docID = source.ID + "/" + pageID
-		}
 
 		chunks := chunkInputs(docID, drafts)
 
@@ -273,7 +293,25 @@ func loadCorpus(source Source, chunkSize int, overlap int) (Corpus, error) {
 			SeedCount:   len(meta.SeedPageIDs),
 			PageCount:   len(docs),
 		},
+		Skipped:     skips.total(),
+		SkipReasons: skips.byName(),
+		Retained:    retained,
 	}, nil
+}
+
+// isolatedPageFailure tells a page that cannot be read right now from a manifest that does
+// not match its folder. A page that is absent, not a regular file or outside the folder
+// means the manifest is wrong, which fails the source. A permission or other operating
+// system error (an I/O error, say) belongs to that page alone. The rooted reader reports
+// a link that escapes the folder with a plain error that is not an operating system one,
+// so it fails the source as well.
+func isolatedPageFailure(err error) bool {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, local.ErrNotRegular) || errors.Is(err, local.ErrBadKey) {
+		return false
+	}
+
+	var errno syscall.Errno
+	return errors.Is(err, fs.ErrPermission) || errors.As(err, &errno)
 }
 
 // mergePageMetadata combines what metadata.json says about a page with what its front
@@ -328,19 +366,31 @@ func firstNonEmptyString(values ...string) string {
 	return ""
 }
 
+// loadMetadata reads and validates the manifest of an export folder through a rooted read. A
+// manifest that cannot be read, cannot be parsed or lists no pages fails the source, so the
+// index keeps what it held: it is the one file that says which pages exist.
 func loadMetadata(folder string) (string, metadataFile, error) {
 	absFolder, err := filepath.Abs(strings.TrimSpace(folder))
 	if err != nil {
 		return "", metadataFile{}, fmt.Errorf("resolve folder %q: %w", folder, err)
 	}
 	metaPath := filepath.Join(absFolder, MetadataFileName)
-	metaBytes, err := os.ReadFile(metaPath)
+	root, err := local.Open(absFolder)
+	if err != nil {
+		return "", metadataFile{}, fmt.Errorf("open input folder %s: %w", absFolder, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	metaBytes, err := root.ReadFile(MetadataFileName, 0)
 	if err != nil {
 		return "", metadataFile{}, fmt.Errorf("read metadata file %s: %w", metaPath, err)
 	}
 	var meta metadataFile
 	if err := json.Unmarshal(metaBytes, &meta); err != nil {
 		return "", metadataFile{}, fmt.Errorf("parse metadata file %s: %w", metaPath, err)
+	}
+	if len(meta.Pages) == 0 {
+		return "", metadataFile{}, fmt.Errorf("metadata file %s has empty pages corpus", metaPath)
 	}
 	return absFolder, meta, nil
 }

@@ -343,6 +343,8 @@ The indexer reads:
 
 A folder of Markdown and text files with no `metadata.json` is read as a `folder` source, described below.
 
+In a crawler export, a page the manifest lists but whose file cannot be opened or read (a permission or I/O error) is counted as `unreadable` and keeps its earlier indexed text, while the other pages refresh. A listed page that is absent, is not a regular file or points outside the folder means the manifest does not match its folder, and fails the source. A `metadata.json` with no pages is an error.
+
 ### Several sources in one index
 
 An index can be built from several folders of crawler output. Give each a source id:

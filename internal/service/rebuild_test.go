@@ -127,6 +127,72 @@ func TestRebuildKeepsAnUnreadableItemAndDropsARemovedOne(t *testing.T) {
 	assertNoRebuildLeftovers(t, dbPath)
 }
 
+// indexWithAnUnreadableItem indexes a readable note and a stub document, then makes the
+// stub unreadable, so the next rebuild has one item to carry over.
+func indexWithAnUnreadableItem(t *testing.T) (root string, dbPath string) {
+	t.Helper()
+
+	registerStubFormat(t)
+	root = writeNotesFolder(t, map[string]string{"keep.stub": "Page 1|alpha words", "note.md": "# Note\n\ncharlie words"})
+	dbPath = filepath.Join(t.TempDir(), "index.db")
+	if _, err := Index(context.Background(), IndexRequest{Sources: docSources(root), DBPath: dbPath, Provider: embeddingtest.New(8)}); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	writeFile(t, filepath.Join(root, "keep.stub"), "ENCRYPTED")
+
+	return root, dbPath
+}
+
+func assertLiveIndexUnchanged(t *testing.T, dbPath string) {
+	t.Helper()
+
+	if countRows(t, dbPath, "documents") != 2 || countRows(t, dbPath, "chunks") != 2 || countRows(t, dbPath, "embeddings") != 2 {
+		t.Fatal("the live documents, chunks and vectors must be unchanged")
+	}
+	if countResults(t, dbPath, "alpha") != 1 || countResults(t, dbPath, "charlie") != 1 {
+		t.Fatal("the live text must still be searchable")
+	}
+	assertNoRebuildLeftovers(t, dbPath)
+}
+
+func TestRebuildAbandonsWhenKeptTextCannotBeReembedded(t *testing.T) {
+	root, dbPath := indexWithAnUnreadableItem(t)
+
+	// The readable note embeds, then the kept item's stored text fails under the new identity.
+	provider := &failingProvider{Provider: embeddingtest.NewWithCaps("stub:other", 8, embedding.Caps{Semantic: true}), failAfter: 1}
+	if _, err := Index(context.Background(), IndexRequest{Sources: docSources(root), DBPath: dbPath, Provider: provider, Rebuild: true}); err == nil {
+		t.Fatal("rebuild succeeded, want it abandoned")
+	}
+
+	assertLiveIndexUnchanged(t, dbPath)
+}
+
+func TestRebuildAbandonsWhenKeptRowsCannotBeCopied(t *testing.T) {
+	root, dbPath := indexWithAnUnreadableItem(t)
+
+	// A live index of the current schema that is missing a table fails the copy with an
+	// error that is not corruption, which must stop the rebuild.
+	live, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if _, err := live.Exec(`DROP TABLE chunks_fts`); err != nil {
+		t.Fatalf("drop: %v", err)
+	}
+	if err := live.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	if _, err := Index(context.Background(), IndexRequest{Sources: docSources(root), DBPath: dbPath, Provider: embeddingtest.New(8), Rebuild: true}); err == nil {
+		t.Fatal("rebuild succeeded, want it abandoned")
+	}
+
+	if countRows(t, dbPath, "documents") != 2 || countRows(t, dbPath, "chunks") != 2 || countRows(t, dbPath, "embeddings") != 2 {
+		t.Fatal("the live documents, chunks and vectors must be unchanged")
+	}
+	assertNoRebuildLeftovers(t, dbPath)
+}
+
 func TestRebuildKeepsASourceWhoseOnlyItemIsUnreadable(t *testing.T) {
 	registerStubFormat(t)
 	ctx := context.Background()

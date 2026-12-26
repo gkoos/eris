@@ -1,0 +1,15 @@
+# Changelog
+
+## 1.0.0 (2026-12-26)
+
+
+### Features
+
+* add the local acquisition package ([60dc0c7](https://github.com/gkoos/eris-connectors/commit/60dc0c70ba3480b435ec250032aace66f2fd5319))
+* add the local acquisition package ([602c9f1](https://github.com/gkoos/eris-connectors/commit/602c9f1dac61576e145da10119d0ca69337afac8))
+
+
+### Bug Fixes
+
+* resolve link roots and tighten scan failures ([92563b1](https://github.com/gkoos/eris-connectors/commit/92563b1bc116fd9639b5714dcc3d035485415b35))
+* tighten exclusions and root checks ([0e8b03d](https://github.com/gkoos/eris-connectors/commit/0e8b03d72811bf78bbc72376c832c2d85fca4cf2))

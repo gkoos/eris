@@ -106,6 +106,29 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	if dbPath == "" {
 		return nil, fmt.Errorf("index requires a non-empty --db path")
 	}
+	if req.Scoped && req.Rebuild {
+		return nil, fmt.Errorf("a scoped run cannot rebuild: a rebuild recreates the whole index")
+	}
+
+	// A rebuild deletes the database files, so it must be the only user; every
+	// other run shares the index with queries.
+	lock, err := db.AcquireLock(dbPath, req.Rebuild)
+	if err != nil {
+		return nil, fmt.Errorf("index lock failed: %w", err)
+	}
+	defer func() { _ = lock.Release() }()
+
+	// Runs that write take turns, so the committed types resolved below and the embedding
+	// identity checked later are still the stored ones when this run writes. A rebuild
+	// already has the index alone.
+	if !req.Rebuild {
+		writer, err := db.AcquireWriterLock(dbPath)
+		if err != nil {
+			return nil, fmt.Errorf("index writer lock failed: %w", err)
+		}
+		defer func() { _ = writer.Release() }()
+	}
+
 	// Types are resolved before normalisation infers one: a known source keeps the type it
 	// was committed with, and detection only ever sees a source that is new.
 	resolved, err := resolveCommittedTypes(ctx, dbPath, req.Sources, req.Rebuild)
@@ -120,9 +143,6 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		if !indexer.IsIndexableType(source.Type) {
 			return nil, fmt.Errorf("index sources are invalid: source %q has type %q, which this build cannot index yet", source.ID, source.Type)
 		}
-	}
-	if req.Scoped && req.Rebuild {
-		return nil, fmt.Errorf("a scoped run cannot rebuild: a rebuild recreates the whole index")
 	}
 
 	sourceResults := make([]SourceResult, 0, len(sources))
@@ -139,24 +159,6 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			PageCount:    summary.PageCount,
 			CheckedFiles: summary.MarkdownChecked,
 		})
-	}
-
-	// A rebuild deletes the database files, so it must be the only user; every
-	// other run shares the index with queries.
-	lock, err := db.AcquireLock(dbPath, req.Rebuild)
-	if err != nil {
-		return nil, fmt.Errorf("index lock failed: %w", err)
-	}
-	defer func() { _ = lock.Release() }()
-
-	// Runs that write take turns, so the embedding identity checked below is still the
-	// stored one when this run writes its vectors. A rebuild already has the index alone.
-	if !req.Rebuild {
-		writer, err := db.AcquireWriterLock(dbPath)
-		if err != nil {
-			return nil, fmt.Errorf("index writer lock failed: %w", err)
-		}
-		defer func() { _ = writer.Release() }()
 	}
 
 	if req.Rebuild {

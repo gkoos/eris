@@ -6,7 +6,6 @@ import (
 
 	"github.com/gkoos/eris/internal/config"
 	"github.com/gkoos/eris/internal/indexer"
-	"github.com/gkoos/eris/internal/service"
 )
 
 func TestResolveIndexSourcesPrecedence(t *testing.T) {
@@ -34,6 +33,8 @@ func TestResolveIndexSourcesPrecedence(t *testing.T) {
 		{name: "only selects a configured source", only: []string{"two"}, config: []config.Source{{ID: "one", Path: "a"}, {ID: "two", Path: "b"}}, scoped: true, wantIDs: []string{"two"}},
 		{name: "only with an unknown id never reaches the working directory", only: []string{"typo"}, config: configured, scoped: true, wantErr: "not a configured source"},
 		{name: "only without configured sources never reaches the working directory", only: []string{"a"}, scoped: true, wantErr: "lists none"},
+		{name: "only matches a padded configured id", only: []string{"docs"}, config: []config.Source{{ID: " docs ", Path: "a"}}, scoped: true, wantIDs: []string{"docs"}},
+		{name: "only rejects duplicate configured ids", only: []string{"docs"}, config: []config.Source{{ID: "docs", Path: "a"}, {ID: " docs", Path: "b"}}, scoped: true, wantErr: "more than once"},
 		{name: "only conflicts with source flags", only: []string{"from-config"}, specs: []string{"a=one"}, config: configured, wantErr: "cannot be combined"},
 		{name: "a scoped run without sources never reaches the working directory", scoped: true, wantErr: "needs the sources to refresh"},
 	}
@@ -96,23 +97,17 @@ func TestReindexHintNamesTheSources(t *testing.T) {
 	}
 }
 
-func TestIndexHintKeepsAScopedRunScopedAndAsksForACrawlWhenNoneWasRead(t *testing.T) {
+func TestIndexHintKeepsAScopedRunScopedAndAsksForACrawl(t *testing.T) {
 	sources := []indexer.Source{{ID: "a", Folder: "one"}}
 	base := reindexHint(sources, "idx.db", "")
 
-	if got := indexHint(sources, nil, "idx.db", "", false); got != base {
+	if got := indexHint(sources, "idx.db", "", false); got != base {
 		t.Fatalf("unscoped hint = %q, want %q", got, base)
 	}
 
-	crawled := []service.SourceResult{{ID: "a", Type: indexer.TypeConfluence2md}}
-	if got := indexHint(sources, crawled, "idx.db", "", true); got != base+" --scoped" {
-		t.Fatalf("scoped hint with a crawl = %q", got)
-	}
-
-	files := []service.SourceResult{{ID: "a", Type: indexer.TypeFolder}}
 	want := "eris index --source <confluence-id>=<folder> --db idx.db --scoped"
-	if got := indexHint(sources, files, "idx.db", "", true); got != want {
-		t.Fatalf("scoped hint without a crawl = %q, want %q", got, want)
+	if got := indexHint(sources, "idx.db", "", true); got != want {
+		t.Fatalf("scoped hint = %q, want %q", got, want)
 	}
 }
 

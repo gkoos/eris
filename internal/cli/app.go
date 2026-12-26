@@ -147,8 +147,8 @@ func (a *App) runIndex(args []string) int {
 			fmt.Fprintln(os.Stderr, "index: --remove-source needs a source id")
 			return exitCodeInvalidUsage
 		}
-		if len(folders) > 0 || len(sourceSpecs) > 0 || *rebuild || *scoped {
-			fmt.Fprintln(os.Stderr, "index: --remove-source cannot be combined with a folder, --source, --rebuild or --scoped")
+		if len(folders) > 0 || len(sourceSpecs) > 0 || len(onlyIDs) > 0 || *rebuild || *scoped {
+			fmt.Fprintln(os.Stderr, "index: --remove-source cannot be combined with a folder, --source, --only, --rebuild or --scoped")
 			return exitCodeInvalidUsage
 		}
 		return a.runRemoveSource(*removeSource, *dbPathFlag, cfg.File.DBPath(), *jsonOutput)
@@ -276,7 +276,7 @@ func (a *App) runIndex(args []string) int {
 		}
 	}
 
-	return staleExit("index", indexResp.Corpus, *failIfStale, indexHint(sources, indexResp.Sources, dbPath, *configPath, *scoped))
+	return staleExit("index", indexResp.Corpus, *failIfStale, indexHint(sources, dbPath, *configPath, *scoped))
 }
 
 // embeddingFlags collects the shared embedding flag surface. Every flag maps to
@@ -870,6 +870,10 @@ func (a *App) runStats(args []string) int {
 			fmt.Fprintln(os.Stderr, "stats: --source needs a source id")
 			return exitCodeInvalidUsage
 		}
+		if *failIfStale {
+			fmt.Fprintln(os.Stderr, "stats: --fail-if-stale checks the whole index and cannot be combined with --source")
+			return exitCodeInvalidUsage
+		}
 		return runSourceLookup(ctx, dbPath, *sourceID, *jsonOutput)
 	}
 	statsResp, err := service.Stats(ctx, dbPath)
@@ -1011,18 +1015,11 @@ func reindexHint(sources []indexer.Source, dbPath, configPath string) string {
 
 // indexHint is the recovery command after an index run found the corpus stale. A scoped
 // run keeps its flag, because without it the listed sources would replace the whole index
-// and delete every source not named. A scoped run that read no crawler output cannot clear
-// the condition by repeating itself: the stale crawl belongs to a Confluence source it did
-// not touch, so the hint asks for one of those instead.
-func indexHint(sources []indexer.Source, results []service.SourceResult, dbPath, configPath string, scoped bool) string {
+// and delete every source not named. The stale crawl may belong to a source the run did
+// not touch, so the scoped hint cannot name the sources to refresh and asks for one.
+func indexHint(sources []indexer.Source, dbPath, configPath string, scoped bool) string {
 	if !scoped {
 		return reindexHint(sources, dbPath, configPath)
-	}
-
-	for _, result := range results {
-		if result.Type == indexer.TypeConfluence2md {
-			return reindexHint(sources, dbPath, configPath) + " --scoped"
-		}
 	}
 
 	hint := reindexHint(nil, dbPath, configPath)
@@ -1084,9 +1081,20 @@ func selectConfiguredSources(ids []string, configured []config.Source) ([]indexe
 		return nil, errors.New("--only needs sources in the configuration file, and it lists none")
 	}
 
-	byID := make(map[string]config.Source, len(configured))
-	known := make([]string, 0, len(configured))
+	all := make([]indexer.Source, 0, len(configured))
 	for _, source := range configured {
+		all = append(all, indexerSource(source))
+	}
+	// Normalised like a full run, so " docs " matches --only docs and a repeated id is
+	// rejected instead of one entry silently replacing the other.
+	all, err := normalizeSources(all)
+	if err != nil {
+		return nil, err
+	}
+
+	byID := make(map[string]indexer.Source, len(all))
+	known := make([]string, 0, len(all))
+	for _, source := range all {
 		byID[source.ID] = source
 		known = append(known, source.ID)
 	}
@@ -1098,10 +1106,10 @@ func selectConfiguredSources(ids []string, configured []config.Source) ([]indexe
 		if !ok {
 			return nil, fmt.Errorf("--only %q is not a configured source (configured: %s)", id, strings.Join(known, ", "))
 		}
-		selected = append(selected, indexerSource(source))
+		selected = append(selected, source)
 	}
 
-	return normalizeSources(selected)
+	return selected, nil
 }
 
 // indexerSource converts a configured source to the indexer's.

@@ -221,6 +221,24 @@ func DeleteSourceStatesNotIn(ctx context.Context, database Executor, sourceIDs [
 // last-success time is only claimed when every crawl source reported one. The page count
 // is what the index holds for those sources now.
 func LatestCorpusSnapshot(ctx context.Context, database Executor) (*CorpusSnapshot, error) {
+	handle, ok := database.(*sql.DB)
+	if !ok {
+		return latestCorpusSnapshot(ctx, database)
+	}
+
+	// The state list and the document counts must come from one committed state, or a
+	// removal landing between them reports a crawl with no pages.
+	var snapshot *CorpusSnapshot
+	err := InReadSnapshot(ctx, handle, func(ex Executor) error {
+		var err error
+		snapshot, err = latestCorpusSnapshot(ctx, ex)
+		return err
+	})
+
+	return snapshot, err
+}
+
+func latestCorpusSnapshot(ctx context.Context, database Executor) (*CorpusSnapshot, error) {
 	states, err := ListSourceStates(ctx, database)
 	if err != nil {
 		return nil, err

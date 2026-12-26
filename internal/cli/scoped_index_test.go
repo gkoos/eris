@@ -52,6 +52,30 @@ func TestScopedIndexKeepsOtherSourcesFromTheCommandLine(t *testing.T) {
 	}
 }
 
+func TestRemoveSourceRefusesOnly(t *testing.T) {
+	app := newTestApp(t)
+
+	var exit int
+	stderr := captureStderr(t, func() {
+		exit = app.Run([]string{"index", "--only", "wiki", "--remove-source", "wiki", "--db", "x.db"})
+	})
+	if exit != exitCodeInvalidUsage || !strings.Contains(stderr, "--only") {
+		t.Fatalf("exit = %d, stderr = %q, want a refusal naming --only", exit, stderr)
+	}
+}
+
+func TestStatsSourceRefusesFailIfStale(t *testing.T) {
+	app := newTestApp(t)
+
+	var exit int
+	stderr := captureStderr(t, func() {
+		exit = app.Run([]string{"stats", "--db", "x.db", "--source", "wiki", "--fail-if-stale"})
+	})
+	if exit != exitCodeInvalidUsage || !strings.Contains(stderr, "--fail-if-stale") {
+		t.Fatalf("exit = %d, stderr = %q, want a refusal naming --fail-if-stale", exit, stderr)
+	}
+}
+
 func TestScopedIndexRefusesRebuild(t *testing.T) {
 	app := newTestApp(t)
 

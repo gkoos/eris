@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -136,11 +137,90 @@ func skipReasonOf(reason acquire.SkipReason) extract.Reason {
 // PreflightSource checks a source with the preflight that fits its type. The paths in exclude
 // are never read as documents.
 func PreflightSource(source Source, exclude []string) (*PreflightSummary, error) {
-	if source.Type == TypeFolder {
+	switch source.Type {
+	case TypeFile:
+		return PreflightFile(source.Folder, exclude...)
+	case TypeFolder:
 		return PreflightFiles(source.Folder, exclude...)
 	}
 
 	return Preflight(source.Folder)
+}
+
+// PreflightFile checks a single-file source. A file that is absent or is not a regular file
+// is refused, so the source never reads as emptied: a file the user named is not a folder
+// whose listing can confirm its absence, and what the index holds for it stays.
+func PreflightFile(file string, exclude ...string) (*PreflightSummary, error) {
+	absFile, err := filepath.Abs(strings.TrimSpace(file))
+	if err != nil {
+		return nil, fmt.Errorf("resolve source file %q: %w", file, err)
+	}
+
+	_, files, skips, err := singleFile(absFile, exclude)
+	if err != nil {
+		return nil, err
+	}
+
+	return &PreflightSummary{FolderPath: absFile, PageCount: len(files), MarkdownChecked: len(files), SkippedFiles: skips.total()}, nil
+}
+
+// singleFile lists the one file of a single-file source, with the folder that holds it, which
+// is the root its read is confined to. A file over its size limit is counted and left out. A
+// file that exists but cannot be opened now (a permission or I/O error) is still listed, so
+// the read reports it as unreadable and the index keeps its earlier version.
+func singleFile(absFile string, exclude []string) (string, []sourceFile, skipCounts, error) {
+	dir, name := filepath.Split(absFile)
+	dir = filepath.Clean(dir)
+
+	info, statErr := os.Stat(absFile)
+	if statErr == nil && info.IsDir() {
+		return "", nil, nil, fmt.Errorf("source path is not a regular file: %s", absFile)
+	}
+
+	maxSize, ok := matchSourceFile(name)
+	if !ok {
+		return "", nil, nil, fmt.Errorf("source file %s is not a type that can be indexed", absFile)
+	}
+
+	if statErr == nil {
+		for _, owned := range exclude {
+			if ownedInfo, err := os.Stat(owned); err == nil && os.SameFile(info, ownedInfo) {
+				return "", nil, nil, fmt.Errorf("source file %s is the index's own file", absFile)
+			}
+		}
+	}
+
+	root, err := local.Open(dir)
+	if err != nil {
+		return "", nil, nil, fmt.Errorf("open the folder of source file %s: %w", absFile, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	handle, _, err := root.Open(name, maxSize)
+	skips := skipCounts{}
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil, nil, fmt.Errorf("source file does not exist: %s", absFile)
+	case errors.Is(err, local.ErrNotRegular):
+		return "", nil, nil, fmt.Errorf("source path is not a regular file: %s", absFile)
+	case errors.Is(err, local.ErrBadKey):
+		return "", nil, nil, fmt.Errorf("source path is not a file: %s", absFile)
+	case errors.Is(err, local.ErrTooLarge):
+		skips.add(extract.ReasonTooLarge)
+		return dir, nil, skips, nil
+	case err != nil && !isolatedPageFailure(err):
+		return "", nil, nil, fmt.Errorf("open source file %s: %w", absFile, err)
+	case err != nil:
+		return dir, []sourceFile{{RelPath: name}}, skips, nil
+	}
+	defer func() { _ = handle.Close() }()
+
+	stat, err := handle.Stat()
+	if err != nil {
+		return dir, []sourceFile{{RelPath: name}}, skips, nil
+	}
+
+	return dir, []sourceFile{{RelPath: name, ModTime: stat.ModTime()}}, skips, nil
 }
 
 // PreflightFiles checks a files source folder and counts what it holds, leaving out the
@@ -184,14 +264,23 @@ func PreflightFiles(folder string, exclude ...string) (*PreflightSummary, error)
 func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, opts LoadOptions) (Corpus, error) {
 	chunkSize, overlap = normalizeChunking(chunkSize, overlap)
 
-	files, skips, gaps, err := scanFiles(source.Folder, opts.Exclude)
+	rootDir := source.Folder
+	var files []sourceFile
+	var skips skipCounts
+	var gaps []string
+	var err error
+	if source.Type == TypeFile {
+		rootDir, files, skips, err = singleFile(source.Folder, opts.Exclude)
+	} else {
+		files, skips, gaps, err = scanFiles(source.Folder, opts.Exclude)
+	}
 	if err != nil {
 		return Corpus{}, err
 	}
 
-	root, err := local.Open(source.Folder)
+	root, err := local.Open(rootDir)
 	if err != nil {
-		return Corpus{}, fmt.Errorf("open source folder %s: %w", source.Folder, err)
+		return Corpus{}, fmt.Errorf("open source folder %s: %w", rootDir, err)
 	}
 	defer func() { _ = root.Close() }()
 
@@ -274,7 +363,7 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 			ID:          docID,
 			PageID:      file.RelPath,
 			SourceID:    source.ID,
-			SourceType:  TypeFolder,
+			SourceType:  source.Type,
 			Title:       title,
 			LocalPath:   file.RelPath,
 			ModifiedAt:  file.ModTime.UTC().Format(time.RFC3339),
@@ -338,7 +427,7 @@ func loadExtracted(ctx context.Context, root *local.Root, source Source, file so
 	// extracts every document every time.
 	if opts.Unchanged != nil && opts.Unchanged(docID, modifiedAt) {
 		return DocumentInput{
-			ID: docID, PageID: file.RelPath, SourceID: source.ID, SourceType: TypeFolder,
+			ID: docID, PageID: file.RelPath, SourceID: source.ID, SourceType: source.Type,
 			LocalPath: file.RelPath, ModifiedAt: modifiedAt, Unchanged: true,
 		}, extractedOutcome{}, nil
 	}
@@ -400,7 +489,7 @@ func loadExtracted(ctx context.Context, root *local.Root, source Source, file so
 		ID:          docID,
 		PageID:      file.RelPath,
 		SourceID:    source.ID,
-		SourceType:  TypeFolder,
+		SourceType:  source.Type,
 		Title:       title,
 		LocalPath:   file.RelPath,
 		ModifiedAt:  modifiedAt,

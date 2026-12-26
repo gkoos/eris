@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -79,6 +81,21 @@ func TestResolveIndexDBPathNeedsAnExplicitDBForSeveralSources(t *testing.T) {
 	single, err := resolveIndexDBPath(several[:1], "", "")
 	if err != nil || !strings.HasSuffix(strings.ReplaceAll(single, "\\", "/"), "/x/a/"+defaultDBFileName) {
 		t.Fatalf("a single source keeps the database in its folder: %q, %v", single, err)
+	}
+}
+
+func TestResolveIndexDBPathNeedsAnExplicitDBForASingleFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "notes.md")
+	if err := os.WriteFile(file, []byte("# Notes\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	sources := []indexer.Source{{ID: "n", Folder: file}}
+
+	if _, err := resolveIndexDBPath(sources, "", ""); err == nil || !strings.Contains(err.Error(), "single file needs --db or db.path") {
+		t.Fatalf("err = %v, want a request for --db or db.path", err)
+	}
+	if got, err := resolveIndexDBPath(sources, "idx.db", ""); err != nil || !strings.HasSuffix(got, "idx.db") {
+		t.Fatalf("with --db: %q, %v", got, err)
 	}
 }
 

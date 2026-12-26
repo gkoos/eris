@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/gkoos/eris-connectors/compare/v1.1.0...v1.2.0) (2026-12-26)
+
+
+### Features
+
+* **github:** add the GitHub trees client ([#7](https://github.com/gkoos/eris-connectors/issues/7)) ([42d828b](https://github.com/gkoos/eris-connectors/commit/42d828b85ce1c36d1e22aad812793231b4bdd848))
+
 ## [1.1.0](https://github.com/gkoos/eris-connectors/compare/v1.0.0...v1.1.0) (2026-12-26)
 
 

@@ -289,7 +289,9 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 	// limit) or by the read (empty, not text), look more like a folder that broke than one
 	// that was emptied, so the run fails instead of clearing the source. A folder that
 	// lists and skips nothing was read and is empty, which is a valid corpus.
-	if len(files)+skips.total() > 0 && len(docs) == 0 && len(retained) == 0 {
+	// The scan's own skips count, but links do not: a link is never a document, so a folder
+	// whose last regular file was removed is empty, not broken.
+	if len(files)+skips.total()-skips[extract.ReasonLink] > 0 && len(docs) == 0 && len(retained) == 0 {
 		return Corpus{}, fmt.Errorf("no indexable files in source folder %s (%d files were empty, not text, unreadable as documents, or over the size limit)", source.Folder, skips.total())
 	}
 

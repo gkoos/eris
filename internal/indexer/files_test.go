@@ -174,6 +174,20 @@ func TestLoadFilesSkipsFilesOverTheSizeLimit(t *testing.T) {
 	}
 }
 
+func TestLoadFilesTreatsAFolderOfOnlyLinksAsEmpty(t *testing.T) {
+	outside := t.TempDir()
+	writeSourceFile(t, outside, "secret.md", "# Secret\n\nmust not be indexed")
+	root := t.TempDir()
+	if err := os.Symlink(filepath.Join(outside, "secret.md"), filepath.Join(root, "link.md")); err != nil {
+		t.Skipf("cannot create symbolic links here: %v", err)
+	}
+
+	corpus := loadFilesSource(t, root)
+	if len(corpus.Documents) != 0 {
+		t.Fatalf("documents = %d, want an empty corpus that clears the source", len(corpus.Documents))
+	}
+}
+
 func TestLoadFilesNeverFollowsSymbolicLinksOutOfTheFolder(t *testing.T) {
 	outside := t.TempDir()
 	writeSourceFile(t, outside, "secret.md", "# Secret\n\nmust not be indexed")

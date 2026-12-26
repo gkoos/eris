@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gkoos/eris/internal/db"
 	"github.com/gkoos/eris/internal/indexer"
 	"github.com/gkoos/eris/internal/query"
 )
@@ -233,7 +234,7 @@ func TestLiveDocumentIDsUnderReadsTheLiveIndexOnly(t *testing.T) {
 	notes := writeNotesFolder(t, map[string]string{"a/x.md": "# X\n\nbanana", "b/y.md": "# Y\n\ncherry"})
 	dbPath := filepath.Join(t.TempDir(), "index.db")
 
-	missing, err := liveDocumentIDsUnder(ctx, dbPath, "notes", []string{"."}, false)
+	missing, err := db.LiveDocumentIDsUnder(ctx, dbPath, "notes", []string{"."})
 	if err != nil || missing != nil {
 		t.Fatalf("a missing index = %v, %v, want nothing held", missing, err)
 	}
@@ -241,8 +242,16 @@ func TestLiveDocumentIDsUnderReadsTheLiveIndexOnly(t *testing.T) {
 		t.Fatalf("index: %v", err)
 	}
 
-	ids, err := liveDocumentIDsUnder(ctx, dbPath, "notes", []string{"a"}, true)
+	ids, err := db.LiveDocumentIDsUnder(ctx, dbPath, "notes", []string{"a"})
 	if err != nil || len(ids) != 1 || ids[0] != "notes/a/x.md" {
 		t.Fatalf("ids = %v, %v, want only the document below the gap", ids, err)
+	}
+
+	foreign := filepath.Join(t.TempDir(), "foreign.db")
+	if err := os.WriteFile(foreign, []byte("this is not a database, just text of some length"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := db.LiveDocumentIDsUnder(ctx, foreign, "notes", []string{"."}); err != nil || ids != nil {
+		t.Fatalf("an unreadable index = %v, %v, want nothing held", ids, err)
 	}
 }

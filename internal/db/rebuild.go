@@ -70,6 +70,44 @@ func DocumentIDsUnder(ctx context.Context, database Executor, sourceID string, p
 	return ids, rows.Err()
 }
 
+// LiveDocumentIDsUnder returns the ids the index at livePath holds for a source at or below the
+// given paths. An index that is absent, unreadable or written by another schema version holds
+// nothing that can be kept, as with CopyRetainedDocuments, and gives none. Any other failure,
+// such as a lock or I/O error, is returned: carrying on would delete what it could not see.
+func LiveDocumentIDsUnder(ctx context.Context, livePath string, sourceID string, paths []string) ([]string, error) {
+	absPath, err := filepath.Abs(strings.TrimSpace(livePath))
+	if err != nil {
+		return nil, fmt.Errorf("resolve db path %q: %w", livePath, err)
+	}
+	if _, err := os.Stat(absPath); err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read live index: %w", err)
+	}
+	live, err := Open(absPath)
+	if err != nil {
+		if isUnreadableDatabase(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("open live index: %w", err)
+	}
+	defer func() { _ = live.Close() }()
+
+	var version int
+	if err := live.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		if isUnreadableDatabase(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read live index version: %w", err)
+	}
+	if version != schemaVersion {
+		return nil, nil
+	}
+
+	return DocumentIDsUnder(ctx, live, sourceID, paths)
+}
+
 // RemoveDatabaseFiles deletes a database file and its write-ahead log and shared-memory
 // sidecars. Missing files are not an error.
 func RemoveDatabaseFiles(path string) error {

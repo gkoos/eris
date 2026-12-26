@@ -284,7 +284,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		// below it are neither confirmed nor deleted: they are kept like unreadable items
 		// and the next complete listing decides.
 		if len(corpus.Gaps) > 0 {
-			gapIDs, err := liveDocumentIDsUnder(ctx, dbPath, source.ID, corpus.Gaps, req.Rebuild)
+			gapIDs, err := db.LiveDocumentIDsUnder(ctx, dbPath, source.ID, corpus.Gaps)
 			if err != nil {
 				return nil, fmt.Errorf("index ingestion failed for source %q: %w", source.ID, err)
 			}
@@ -689,34 +689,6 @@ func committedSourceTypes(ctx context.Context, dbPath string) map[string]string 
 	}
 
 	return types
-}
-
-// liveDocumentIDsUnder returns the ids the live index at dbPath holds for a source at or below
-// the given paths. A missing index holds none. A rebuild also treats an unreadable index that
-// way, as CopyRetainedDocuments does, because it has nothing to carry over; any other run
-// reports the failure, since proceeding would delete what it could not see.
-func liveDocumentIDsUnder(ctx context.Context, dbPath string, sourceID string, paths []string, rebuild bool) ([]string, error) {
-	if _, err := os.Stat(dbPath); err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("read live index: %w", err)
-	}
-	live, err := db.Open(dbPath)
-	if err != nil {
-		if rebuild {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("open live index: %w", err)
-	}
-	defer func() { _ = live.Close() }()
-
-	ids, err := db.DocumentIDsUnder(ctx, live, sourceID, paths)
-	if err != nil && rebuild {
-		return nil, nil
-	}
-
-	return ids, err
 }
 
 // embedStoredChunks embeds the stored text of documents that were not re-read, with the

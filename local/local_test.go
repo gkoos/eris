@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -330,6 +331,45 @@ func TestReadFileReturnsContentByKey(t *testing.T) {
 	data, err := root.ReadFile("a/page.md", 0)
 	if err != nil || string(data) != "hello" {
 		t.Fatalf("data = %q, err = %v", data, err)
+	}
+}
+
+func TestOpenReturnsAHandleAndItsSize(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.pdf", "hello")
+	root := openRoot(t, dir)
+
+	file, size, err := root.Open("a.pdf", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+
+	data, err := io.ReadAll(file)
+	if err != nil || size != 5 || string(data) != "hello" {
+		t.Fatalf("size = %d, data = %q, err = %v", size, data, err)
+	}
+}
+
+func TestOpenClassifiesWhatItRefuses(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "big.pdf", strings.Repeat("x", 10))
+	if err := os.Mkdir(filepath.Join(dir, "folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := openRoot(t, dir)
+
+	if _, _, err := root.Open("big.pdf", 5); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("too large: %v", err)
+	}
+	if _, _, err := root.Open("folder", 0); !errors.Is(err, ErrNotRegular) {
+		t.Fatalf("directory: %v", err)
+	}
+	if _, _, err := root.Open("gone.pdf", 0); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing: %v", err)
+	}
+	if _, _, err := root.Open("../x", 0); !errors.Is(err, ErrBadKey) {
+		t.Fatalf("escape: %v", err)
 	}
 }
 

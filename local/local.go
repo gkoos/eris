@@ -6,7 +6,6 @@ package local
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"math"
@@ -263,32 +262,50 @@ func (r *Root) Path() string { return r.path }
 // Close releases the root.
 func (r *Root) Close() error { return r.root.Close() }
 
-// ReadFile returns the content of the item with the given key. A maxSize above zero caps
-// the read: a larger file fails with ErrTooLarge instead of being loaded. A failure is an
-// *acquire.ItemError, and errors.Is(err, fs.ErrNotExist) tells a vanished file from an
-// unreadable one.
-func (r *Root) ReadFile(key string, maxSize int64) ([]byte, error) {
+// ErrNotRegular is wrapped by the error Open and ReadFile return for a path that is not a
+// regular file, such as a directory or a device.
+var ErrNotRegular = errors.New("not a regular file")
+
+// Open opens the item with the given key and returns the handle with its size, checked on
+// the opened handle: the file must be regular, and within maxSize when that is above zero.
+// The caller closes the file. A failure is an *acquire.ItemError, and errors.Is tells
+// ErrBadKey, ErrNotRegular, ErrTooLarge and fs.ErrNotExist apart.
+func (r *Root) Open(key string, maxSize int64) (*os.File, int64, error) {
 	local, err := filepath.Localize(key)
 	if err != nil || key == "." {
-		return nil, &acquire.ItemError{Key: key, Err: ErrBadKey}
+		return nil, 0, &acquire.ItemError{Key: key, Err: ErrBadKey}
 	}
 
 	file, err := r.root.Open(local)
 	if err != nil {
-		return nil, &acquire.ItemError{Key: key, Err: err}
+		return nil, 0, &acquire.ItemError{Key: key, Err: err}
 	}
-	defer func() { _ = file.Close() }()
 
 	info, err := file.Stat()
+	switch {
+	case err != nil:
+		_ = file.Close()
+		return nil, 0, &acquire.ItemError{Key: key, Err: err}
+	case !info.Mode().IsRegular():
+		_ = file.Close()
+		return nil, 0, &acquire.ItemError{Key: key, Err: ErrNotRegular}
+	case maxSize > 0 && info.Size() > maxSize:
+		_ = file.Close()
+		return nil, 0, &acquire.ItemError{Key: key, Err: ErrTooLarge}
+	}
+
+	return file, info.Size(), nil
+}
+
+// ReadFile returns the content of the item with the given key. A maxSize above zero caps
+// the read: a larger file fails with ErrTooLarge instead of being loaded, even if it grew
+// after it was measured. Failures are those of Open.
+func (r *Root) ReadFile(key string, maxSize int64) ([]byte, error) {
+	file, _, err := r.Open(key, maxSize)
 	if err != nil {
-		return nil, &acquire.ItemError{Key: key, Err: err}
+		return nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return nil, &acquire.ItemError{Key: key, Err: fmt.Errorf("not a regular file")}
-	}
-	if maxSize > 0 && info.Size() > maxSize {
-		return nil, &acquire.ItemError{Key: key, Err: ErrTooLarge}
-	}
+	defer func() { _ = file.Close() }()
 
 	data, err := readAll(file, maxSize)
 	if err != nil {

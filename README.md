@@ -1,0 +1,33 @@
+# eris-connectors
+
+Source connectors for [Eris](https://github.com/gkoos/eris). A connector discovers the
+items of a source and reads them. It returns stable keys, metadata and scoped errors, and
+leaves extraction, chunking and indexing to Eris.
+
+The module imports nothing from Eris. Eris defines the interface it consumes and
+registers the bundled packages.
+
+| Package | Purpose |
+|---|---|
+| `acquire` | Shared types: items, listings, skip reasons, and source-wide versus item-level errors |
+
+## Deletion
+
+A listing says whether the scan was complete. Only a complete listing is evidence that an
+item absent from it was deleted. A source-wide failure is a `SourceError` and is reported
+apart from the failures of individual items.
+
+## Development
+
+```sh
+task build
+task test
+task lint
+```
+
+CI also runs `go test -race ./...`, govulncheck and golangci-lint v2.12.2. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

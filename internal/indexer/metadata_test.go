@@ -3,6 +3,7 @@ package indexer
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -104,6 +105,39 @@ func TestLoadCorpusAcceptsQuotedParentID(t *testing.T) {
 
 	if got := corpus.Documents[0].Metadata.ParentID; got != "99" {
 		t.Fatalf("parent id = %q, want %q", got, "99")
+	}
+}
+
+func TestLoadCorpusRetainsAnUnreadablePageAndLoadsItsSiblings(t *testing.T) {
+	skipIfPermissionsAreNotEnforced(t)
+
+	metadata := `{"pages":{"1":{"local_path":"page.md","title":"One"},"2":{"local_path":"locked.md","title":"Two"}}}`
+	dir := writeMetadataCorpus(t, metadata, "# One\n\nbody\n")
+	locked := filepath.Join(dir, "locked.md")
+	if err := os.WriteFile(locked, []byte("# Two\n"), 0o000); err != nil {
+		t.Fatalf("write locked page: %v", err)
+	}
+
+	corpus, err := LoadCorpus(dir, DefaultChunkSize, DefaultChunkOverlap)
+	if err != nil {
+		t.Fatalf("an unreadable page must not fail the source: %v", err)
+	}
+	if len(corpus.Documents) != 1 || len(corpus.Retained) != 1 || corpus.Skipped != 1 {
+		t.Fatalf("documents=%d retained=%v skipped=%d, want 1, one retained id, 1", len(corpus.Documents), corpus.Retained, corpus.Skipped)
+	}
+}
+
+func TestLoadCorpusFailsOnAMissingPageFile(t *testing.T) {
+	metadata := `{"pages":{"1":{"local_path":"page.md"},"2":{"local_path":"gone.md"}}}`
+	if _, err := LoadCorpus(writeMetadataCorpus(t, metadata, "# One\n"), DefaultChunkSize, DefaultChunkOverlap); err == nil {
+		t.Fatal("expected an error for a page the manifest lists but the folder lacks")
+	}
+}
+
+func TestLoadCorpusRejectsEmptyPagesWithoutPreflight(t *testing.T) {
+	_, err := LoadCorpus(writeMetadataCorpus(t, `{"pages":{}}`, "# One\n"), DefaultChunkSize, DefaultChunkOverlap)
+	if err == nil || !strings.Contains(err.Error(), "empty pages corpus") {
+		t.Fatalf("err = %v, want an empty pages corpus error", err)
 	}
 }
 

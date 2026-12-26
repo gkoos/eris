@@ -1,7 +1,6 @@
 package indexer
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -65,56 +64,5 @@ func TestLoadFilesFailsWhenNothingIsIndexable(t *testing.T) {
 	_, err := LoadSource(Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0)
 	if err == nil || !strings.Contains(err.Error(), "no indexable files") {
 		t.Fatalf("err = %v, want a corpus with no documents rejected", err)
-	}
-}
-
-func TestReadConfinedRefusesPathsThatLeaveTheRoot(t *testing.T) {
-	outside := t.TempDir()
-	writeSourceFile(t, outside, "secret.md", "# Secret")
-
-	root := t.TempDir()
-	writeSourceFile(t, root, "inside.md", "# Inside")
-	if err := os.Symlink(filepath.Join(outside, "secret.md"), filepath.Join(root, "link.md")); err != nil {
-		t.Skipf("cannot create symbolic links here: %v", err)
-	}
-	if err := os.Symlink(outside, filepath.Join(root, "linked-dir")); err != nil {
-		t.Skipf("cannot create directory links here: %v", err)
-	}
-
-	confined, err := os.OpenRoot(root)
-	if err != nil {
-		t.Fatalf("open root: %v", err)
-	}
-	defer func() { _ = confined.Close() }()
-
-	if content, err := readConfined(confined, "inside.md"); err != nil || !strings.Contains(string(content), "Inside") {
-		t.Fatalf("a file inside the root must be readable: %q, %v", content, err)
-	}
-
-	// These are the paths a link swapped in after the scan would produce. Neither may
-	// yield the outside file's content.
-	for _, rel := range []string{"link.md", "linked-dir/secret.md"} {
-		content, err := readConfined(confined, rel)
-		if err == nil || strings.Contains(string(content), "Secret") {
-			t.Fatalf("%s: read %q with err %v, want a refusal", rel, content, err)
-		}
-		if errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("%s: a refused escape must not look like a vanished file", rel)
-		}
-	}
-}
-
-func TestReadConfinedSkipsOversizedFilesThatGrewAfterTheScan(t *testing.T) {
-	root := t.TempDir()
-	writeSourceFile(t, root, "grew.txt", strings.Repeat("a", maxFileSize+1))
-
-	confined, err := os.OpenRoot(root)
-	if err != nil {
-		t.Fatalf("open root: %v", err)
-	}
-	defer func() { _ = confined.Close() }()
-
-	if _, err := readConfined(confined, "grew.txt"); !errors.Is(err, errSkipFile) {
-		t.Fatalf("err = %v, want errSkipFile", err)
 	}
 }

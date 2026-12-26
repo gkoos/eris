@@ -3,9 +3,12 @@ package indexer
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gkoos/eris/internal/extract"
 )
 
 func writeSourceFile(t *testing.T, root, rel, content string) string {
@@ -99,6 +102,34 @@ func TestLoadFilesLeavesOutWhatIsNotText(t *testing.T) {
 	}
 	if corpus.Skipped != 4 {
 		t.Fatalf("skipped = %d, want the binary, non-UTF-8, empty and blank files counted", corpus.Skipped)
+	}
+}
+
+func TestFilesSourceLeavesOutNamesThatAreNotValidText(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows stores names as UTF-16, so an invalid byte becomes a valid replacement character")
+	}
+
+	root := t.TempDir()
+	writeSourceFile(t, root, "good.md", "# Good\n\ntext")
+	if err := os.WriteFile(filepath.Join(root, "bad\xff.md"), []byte("# Bad\n\ntext"), 0o644); err != nil {
+		t.Skipf("file system rejects the name: %v", err)
+	}
+
+	summary, err := PreflightFiles(root)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	if summary.PageCount != 1 || summary.SkippedFiles != 1 {
+		t.Fatalf("preflight = %d pages, %d skipped, want 1 and 1", summary.PageCount, summary.SkippedFiles)
+	}
+
+	corpus := loadFilesSource(t, root)
+	if len(corpus.Documents) != 1 || corpus.Documents[0].PageID != "good.md" {
+		t.Fatalf("documents = %+v, want only good.md", corpus.Documents)
+	}
+	if corpus.SkipReasons[string(extract.ReasonNotText)] != 1 {
+		t.Fatalf("skip reasons = %v, want the bad name counted as not text", corpus.SkipReasons)
 	}
 }
 

@@ -7,6 +7,28 @@ import (
 	"testing"
 )
 
+func TestOwnedPathsNamesEveryFileTheIndexKeepsOnDisk(t *testing.T) {
+	live := filepath.Join(t.TempDir(), "index.db")
+
+	owned, err := OwnedPaths(live)
+	if err != nil {
+		t.Fatalf("owned paths: %v", err)
+	}
+
+	got := map[string]bool{}
+	for _, path := range owned {
+		got[path] = true
+	}
+	for _, suffix := range []string{"", "-wal", "-shm", ".rebuild", ".rebuild-wal", ".rebuild-shm", ".lock", ".writer.lock"} {
+		if !got[live+suffix] {
+			t.Errorf("missing %s from %v", live+suffix, owned)
+		}
+	}
+	if len(owned) != 8 {
+		t.Errorf("got %d paths, want 8: %v", len(owned), owned)
+	}
+}
+
 func TestCopyRetainedDocumentsCarriesOnlyTheNamedDocumentsAndVectors(t *testing.T) {
 	ctx := context.Background()
 	livePath := filepath.Join(t.TempDir(), "live.db")

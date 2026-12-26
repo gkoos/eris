@@ -120,6 +120,9 @@ type LoadOptions struct {
 	Unchanged func(documentID string, modifiedAt string) bool
 	// Timeout bounds the extraction of one file. Zero means extract.DefaultTimeout.
 	Timeout time.Duration
+	// Exclude lists absolute paths a files source never reads as documents: the index's own
+	// database, sidecars and lock files, which may sit inside the source folder.
+	Exclude []string
 }
 
 type ChunkInput struct {

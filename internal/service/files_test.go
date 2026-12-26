@@ -108,6 +108,42 @@ func TestFilesSourceFollowsEditsAndDeletions(t *testing.T) {
 	}
 }
 
+func TestFilesSourceNeverReadsTheIndexAsADocument(t *testing.T) {
+	ctx := context.Background()
+	notes := writeNotesFolder(t, map[string]string{"a.md": "# A\n\nbanana"})
+	// The database sits inside the source and has a name a files source would read.
+	dbPath := filepath.Join(notes, "index.md")
+	sources := []indexer.Source{{ID: "notes", Folder: notes}}
+
+	for _, step := range []struct {
+		name      string
+		rebuild   bool
+		inserted  int
+		unchanged int
+	}{
+		{"initial", false, 1, 0},
+		{"incremental", false, 0, 1},
+		{"rebuild", true, 1, 0},
+	} {
+		resp, err := Index(ctx, IndexRequest{Sources: sources, DBPath: dbPath, Rebuild: step.rebuild})
+		if err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		result := resp.Sources[0]
+		if result.CheckedFiles != 1 || result.PageCount != 1 || result.SkippedFiles != 0 {
+			t.Fatalf("%s: checked = %d, pages = %d, skipped = %d, want 1, 1, 0", step.name, result.CheckedFiles, result.PageCount, result.SkippedFiles)
+		}
+		if resp.Inserted != step.inserted || resp.Skipped != step.unchanged {
+			t.Fatalf("%s: inserted = %d, unchanged = %d, want %d and %d", step.name, resp.Inserted, resp.Skipped, step.inserted, step.unchanged)
+		}
+	}
+
+	found, err := Query(ctx, dbPath, query.Request{Text: "banana", Mode: "lexical", TopK: 5, CandidateK: 10})
+	if err != nil || len(found.Results) != 1 || found.Results[0].LocalPath != "a.md" {
+		t.Fatalf("query = %+v, %v, want only a.md stored", found, err)
+	}
+}
+
 func TestFilesSourceDoesNotHideTheCrawlSuccessTime(t *testing.T) {
 	ctx := context.Background()
 	crawled := writeSourceFolder(t, "text")

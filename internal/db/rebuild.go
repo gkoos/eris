@@ -20,6 +20,23 @@ func StagedPath(dbPath string) (string, error) {
 	return absPath + ".rebuild", nil
 }
 
+// OwnedPaths lists every file the index at dbPath keeps on disk: the database and its
+// write-ahead log and shared-memory sidecars, the replacement a rebuild stages beside it, and
+// the lock files. A source folder that holds them must not read them as documents.
+func OwnedPaths(dbPath string) ([]string, error) {
+	staged, err := StagedPath(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	live := strings.TrimSuffix(staged, ".rebuild")
+
+	return []string{
+		live, live + "-wal", live + "-shm",
+		staged, staged + "-wal", staged + "-shm",
+		live + ".lock", live + ".writer.lock",
+	}, nil
+}
+
 // RemoveDatabaseFiles deletes a database file and its write-ahead log and shared-memory
 // sidecars. Missing files are not an error.
 func RemoveDatabaseFiles(path string) error {

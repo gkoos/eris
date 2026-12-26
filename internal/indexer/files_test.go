@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -130,6 +131,34 @@ func TestFilesSourceLeavesOutNamesThatAreNotValidText(t *testing.T) {
 	}
 	if corpus.SkipReasons[string(extract.ReasonNotText)] != 1 {
 		t.Fatalf("skip reasons = %v, want the bad name counted as not text", corpus.SkipReasons)
+	}
+}
+
+func TestFilesSourceLeavesOutExcludedPaths(t *testing.T) {
+	root := t.TempDir()
+	writeSourceFile(t, root, "good.md", "# Good\n\ntext")
+	owned := writeSourceFile(t, root, "index.md", "# The database wearing a Markdown name")
+	writeSourceFile(t, root, "sub/other.md", "# Other\n\ntext")
+
+	summary, err := PreflightFiles(root, owned)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	if summary.PageCount != 2 {
+		t.Fatalf("preflight counted %d pages, want 2 without the excluded file", summary.PageCount)
+	}
+
+	corpus, err := LoadSourceWith(context.Background(), Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0, LoadOptions{Exclude: []string{owned}})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	for _, doc := range corpus.Documents {
+		if doc.PageID == "index.md" {
+			t.Fatalf("the excluded file was read as a document: %+v", doc)
+		}
+	}
+	if len(corpus.Documents) != 2 {
+		t.Fatalf("documents = %d, want 2", len(corpus.Documents))
 	}
 }
 

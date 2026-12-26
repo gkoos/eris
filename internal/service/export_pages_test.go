@@ -85,6 +85,20 @@ func TestExportPageThatBecomesUnreadableKeepsItsTextWhileItsSiblingRefreshes(t *
 }
 
 func TestEmptyExportManifestLeavesEveryIndexedSourceIntact(t *testing.T) {
+	for name, manifest := range map[string]string{
+		"empty pages":   `{"pages": {}}`,
+		"missing pages": `{}`,
+		"null pages":    `{"pages": null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireRejectedManifestLeavesSourcesIntact(t, manifest)
+		})
+	}
+}
+
+func requireRejectedManifestLeavesSourcesIntact(t *testing.T, manifest string) {
+	t.Helper()
+
 	ctx := context.Background()
 	export := writeTwoPageExport(t, "apricot alpha", "blueberry beta")
 	notes := writeNotesFolder(t, map[string]string{"n.md": "# N\n\nnectarine"})
@@ -94,7 +108,7 @@ func TestEmptyExportManifestLeavesEveryIndexedSourceIntact(t *testing.T) {
 		t.Fatalf("first run: %v", err)
 	}
 
-	writeFile(t, filepath.Join(export, "metadata.json"), `{"pages": {}}`)
+	writeFile(t, filepath.Join(export, "metadata.json"), manifest)
 	if _, err := Index(ctx, IndexRequest{Sources: sources, DBPath: dbPath, Provider: embeddingtest.New(8)}); err == nil {
 		t.Fatal("expected an empty manifest to be refused")
 	}
@@ -115,23 +129,55 @@ func TestEmptyExportManifestLeavesEveryIndexedSourceIntact(t *testing.T) {
 }
 
 func TestExportWithoutManifestIsRefusedOnEveryRunAndChangesNothing(t *testing.T) {
+	// The second case names no type, as the standalone command does: the export keeps the
+	// identity it was committed with and is not read as a folder once its manifest is gone.
+	for name, sourceType := range map[string]string{"typed": indexer.TypeConfluence2md, "untyped": ""} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			export := writeTwoPageExport(t, "apricot alpha", "blueberry beta")
+			dbPath := filepath.Join(t.TempDir(), "index.db")
+			sources := []indexer.Source{{ID: "x", Type: sourceType, Folder: export}}
+			if _, err := Index(ctx, IndexRequest{Sources: sources, DBPath: dbPath, Provider: embeddingtest.New(8)}); err != nil {
+				t.Fatalf("first run: %v", err)
+			}
+
+			if err := os.Remove(filepath.Join(export, "metadata.json")); err != nil {
+				t.Fatalf("remove manifest: %v", err)
+			}
+			for range 2 {
+				if _, err := Index(ctx, IndexRequest{Sources: sources, DBPath: dbPath, Provider: embeddingtest.New(8)}); err == nil {
+					t.Fatal("expected a missing manifest to be refused")
+				}
+				if countRows(t, dbPath, "documents") != 2 || countResults(t, dbPath, "apricot") != 1 || countResults(t, dbPath, "blueberry") != 1 {
+					t.Fatal("a refused run must keep the export's documents and text")
+				}
+			}
+		})
+	}
+}
+
+func TestRebuildKeepsAnExportWhoseLastPageIsUnreadable(t *testing.T) {
+	skipUnlessPermissionsAreEnforced(t)
+
 	ctx := context.Background()
-	export := writeTwoPageExport(t, "apricot alpha", "blueberry beta")
+	export := writeSourceFolder(t, "apricot")
 	dbPath := filepath.Join(t.TempDir(), "index.db")
-	sources := []indexer.Source{{ID: "x", Type: indexer.TypeConfluence2md, Folder: export}}
+	sources := []indexer.Source{{ID: "x", Folder: export}}
 	if _, err := Index(ctx, IndexRequest{Sources: sources, DBPath: dbPath, Provider: embeddingtest.New(8)}); err != nil {
 		t.Fatalf("first run: %v", err)
 	}
 
-	if err := os.Remove(filepath.Join(export, "metadata.json")); err != nil {
-		t.Fatalf("remove manifest: %v", err)
+	page := filepath.Join(export, "a.md")
+	if err := os.Chmod(page, 0o000); err != nil {
+		t.Fatalf("chmod: %v", err)
 	}
-	for range 2 {
-		if _, err := Index(ctx, IndexRequest{Sources: sources, DBPath: dbPath, Provider: embeddingtest.New(8)}); err == nil {
-			t.Fatal("expected a missing manifest to be refused")
-		}
-		if countRows(t, dbPath, "documents") != 2 || countResults(t, dbPath, "apricot") != 1 {
-			t.Fatal("a refused run must leave the index as it was")
-		}
+	t.Cleanup(func() { _ = os.Chmod(page, 0o644) })
+
+	resp, err := Index(ctx, IndexRequest{Sources: sources, DBPath: dbPath, Provider: embeddingtest.New(8), Rebuild: true})
+	if err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	if resp.Sources[0].UnreadableFiles != 1 || countRows(t, dbPath, "documents") != 1 || countResults(t, dbPath, "apricot") != 1 {
+		t.Fatalf("the only page must survive the rebuild with its text: unreadable = %d", resp.Sources[0].UnreadableFiles)
 	}
 }

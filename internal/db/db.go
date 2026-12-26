@@ -1113,10 +1113,11 @@ func PlanDocument(ctx context.Context, database Executor, doc DocumentRecord, ch
 		headerFields = header[0]
 	}
 
-	var existingHash, existingMetadataHash, existingTitle, existingSpace string
+	var existingHash, existingMetadataHash, existingTitle, existingSpace, existingBlobSHA string
+	var existingPartial bool
 	err := database.QueryRowContext(
-		ctx, `SELECT content_hash, metadata_hash, title, space_key FROM documents WHERE id = ?`, doc.ID,
-	).Scan(&existingHash, &existingMetadataHash, &existingTitle, &existingSpace)
+		ctx, `SELECT content_hash, metadata_hash, title, space_key, blob_sha, partial FROM documents WHERE id = ?`, doc.ID,
+	).Scan(&existingHash, &existingMetadataHash, &existingTitle, &existingSpace, &existingBlobSHA, &existingPartial)
 	if err != nil && err != sql.ErrNoRows {
 		return DocumentPlan{}, fmt.Errorf("query existing document: %w", err)
 	}
@@ -1139,8 +1140,12 @@ func PlanDocument(ctx context.Context, database Executor, doc DocumentRecord, ch
 		headerChanged := (headerFields.Title && existingTitle != doc.Title) ||
 			(headerFields.Space && existingSpace != doc.SpaceKey)
 
+		// The blob id and the partial flag live outside the hashes, so a change in
+		// either has to reach the row even when the text and metadata are the same.
+		stateMoved := existingBlobSHA != doc.BlobSHA || existingPartial != doc.Partial
+
 		switch {
-		case existingMetadataHash == doc.MetadataHash && vectorsComplete:
+		case existingMetadataHash == doc.MetadataHash && vectorsComplete && !stateMoved:
 			return DocumentPlan{Status: "skipped"}, nil
 		case vectorsComplete && !headerChanged:
 			// Only metadata changed: refresh it without touching chunks or vectors, so

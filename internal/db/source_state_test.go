@@ -158,6 +158,29 @@ func TestBlobSHARoundTripsThroughTheDocumentRow(t *testing.T) {
 	}
 }
 
+func TestUnchangedTextStillRecordsANewBlobSHAAndClearsPartial(t *testing.T) {
+	database := newTestDatabase(t)
+	ctx := context.Background()
+
+	doc, chunks := documentWithSections("repo/README.md", "repo", "hello")
+	doc.BlobSHA, doc.Partial = "aaaa", true
+	if _, _, err := UpsertDocumentWithChunks(ctx, database, doc, chunks, ""); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	doc.BlobSHA, doc.Partial = "bbbb", false
+	status, _, err := UpsertDocumentWithChunks(ctx, database, doc, chunks, "")
+	if err != nil || status != "metadata" {
+		t.Fatalf("status = %q, %v, want a metadata update", status, err)
+	}
+
+	var sha string
+	var partial bool
+	if err := database.QueryRowContext(ctx, `SELECT blob_sha, partial FROM documents WHERE id = ?`, doc.ID).Scan(&sha, &partial); err != nil || sha != "bbbb" || partial {
+		t.Fatalf("blob sha = %q, partial = %v, %v, want bbbb and cleared", sha, partial, err)
+	}
+}
+
 func TestLatestCorpusSnapshotIsNilWithoutACrawlSource(t *testing.T) {
 	database := newTestDatabase(t)
 	ctx := context.Background()

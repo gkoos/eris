@@ -119,6 +119,56 @@ func TestReplaceDatabaseKeepsCommittedRowsWhenTheSwapFails(t *testing.T) {
 	}
 }
 
+func TestReplaceDatabaseKeepsCommittedRowsWhenTheRenameFails(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	livePath := filepath.Join(dir, "index.db")
+
+	live, err := Open(livePath)
+	if err != nil {
+		t.Fatalf("open live: %v", err)
+	}
+	if err := Migrate(ctx, live); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	doc, chunks := documentWithSections("docs/a.md", "docs", "alpha")
+	if _, _, err := UpsertDocumentWithChunks(ctx, live, doc, chunks, ""); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	// The exclusive index lock means no one else has the index open during a swap.
+	if err := live.Close(); err != nil {
+		t.Fatalf("close live: %v", err)
+	}
+
+	// No staged file exists, so the rename fails after the live sidecars were removed.
+	if err := ReplaceDatabase(livePath, filepath.Join(dir, "index.db.rebuild")); err == nil {
+		t.Fatal("swap without a staged file succeeded, want an error")
+	}
+	for _, sidecar := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(livePath + sidecar); !os.IsNotExist(err) {
+			t.Fatalf("live %s should have been removed before the rename: %v", sidecar, err)
+		}
+	}
+
+	main, err := os.ReadFile(livePath)
+	if err != nil {
+		t.Fatalf("read main file: %v", err)
+	}
+	copyPath := filepath.Join(t.TempDir(), "copy.db")
+	if err := os.WriteFile(copyPath, main, 0o644); err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+	copied, err := Open(copyPath)
+	if err != nil {
+		t.Fatalf("open copy: %v", err)
+	}
+	defer func() { _ = copied.Close() }()
+	var count int
+	if err := copied.QueryRow(`SELECT COUNT(*) FROM documents`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("documents in the main file = %d, %v, want the committed row", count, err)
+	}
+}
+
 func TestReplaceDatabaseSwapsFilesAndRemovesStaleSidecars(t *testing.T) {
 	dir := t.TempDir()
 	live, staged := filepath.Join(dir, "index.db"), filepath.Join(dir, "index.db.rebuild")

@@ -235,7 +235,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	crawl.PageCount = len(documents)
 
 	var inserted, updated, metadataUpdates, skipped, chunkWrites, embeddingWrites int
-
+	var stagedDocuments []stagedDocument
 	emit := func(event ProgressEvent) {
 		if req.Progress != nil {
 			req.Progress(event)
@@ -305,10 +305,13 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			}, ch.Text))
 		}
 
-		status, written, err := db.UpsertDocumentWithChunks(ctx, database, docRecord, chunkRecords, embeddingName, headerFields)
+		// Nothing is written while documents are read and embedded: the plan only reads
+		// the store, and the vectors are held until every document is ready to publish.
+		plan, err := db.PlanDocument(ctx, database, docRecord, chunkRecords, embeddingName, headerFields)
 		if err != nil {
 			return nil, fmt.Errorf("index persistence failed for page %s: %w", doc.ID, err)
 		}
+		status := plan.Status
 		switch status {
 		case "inserted":
 			inserted++
@@ -319,124 +322,117 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		case "skipped":
 			skipped++
 		}
-		chunkWrites += written
 
-		if written > 0 && len(chunkRecords) > 0 && embProvider.Caps().Enabled() {
-			vectors, err := embProvider.Embed(ctx, embedding.KindDocument, chunkTexts)
-			if err != nil {
-				return nil, fmt.Errorf("index embedding failed for page %s: %w", doc.ID, err)
-			}
-			recs := make([]db.EmbeddingRecord, 0, len(vectors))
-			for i, vec := range vectors {
-				if i >= len(chunkRecords) {
-					break
+		staged := stagedDocument{record: docRecord, chunks: chunkRecords, plan: plan}
+		if plan.Rewrites() {
+			chunkWrites += len(chunkRecords)
+			if len(chunkRecords) > 0 && embProvider.Caps().Enabled() {
+				vectors, err := embProvider.Embed(ctx, embedding.KindDocument, chunkTexts)
+				if err != nil {
+					return nil, fmt.Errorf("index embedding failed for page %s: %w", doc.ID, err)
 				}
-				recs = append(recs, db.EmbeddingRecord{
-					ChunkID:   chunkRecords[i].ID,
-					Name:      embProvider.Name(),
-					Dimension: len(vec),
-					Vector:    vec,
-				})
+				for i, vec := range vectors {
+					if i >= len(chunkRecords) {
+						break
+					}
+					staged.vectors = append(staged.vectors, db.EmbeddingRecord{
+						ChunkID:   chunkRecords[i].ID,
+						Name:      embProvider.Name(),
+						Dimension: len(vec),
+						Vector:    vec,
+					})
+				}
 			}
-			writtenEmbeddings, err := db.UpsertEmbeddings(ctx, database, recs)
-			if err != nil {
-				return nil, fmt.Errorf("index embedding persistence failed for page %s: %w", doc.ID, err)
-			}
-			embeddingWrites += writtenEmbeddings
+		}
+		if status != "skipped" {
+			stagedDocuments = append(stagedDocuments, staged)
 		}
 
 		emit(ProgressEvent{Event: "document", SourceID: doc.SourceID, DocumentID: doc.ID, Status: status, Done: i + 1, Total: len(documents)})
 	}
 
-	var deleted int64
+	var retainedVectors []db.EmbeddingRecord
 	if embProvider.Caps().Enabled() && len(retainedIDs) > 0 {
 		// Retained documents were not re-read, so the loop above never embedded them. Embed
-		// their stored text now, before the previous identity's vectors are pruned.
-		reembedded, err := embedStoredChunks(ctx, database, embProvider, embOptions.Context, retainedIDs)
+		// their stored text now, so the previous identity's vectors can be pruned at publish.
+		retainedVectors, err = embedStoredChunks(ctx, database, embProvider, embOptions.Context, retainedIDs)
 		if err != nil {
 			return nil, err
 		}
-		embeddingWrites += reembedded
 	}
 
-	if req.Scoped {
-		sourceIDs := make([]string, 0, len(sources))
-		for _, source := range sources {
-			sourceIDs = append(sourceIDs, source.ID)
-		}
-		deleted, err = db.DeleteSourceDocumentsNotIn(ctx, database, sourceIDs, keepIDs)
-	} else {
-		deleted, err = db.DeleteDocumentsNotIn(ctx, database, keepIDs)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("index stale cleanup failed: %w", err)
-	}
-
-	// Keep a single vector space per index, and record which identity produced it
-	// so query time can detect a mismatch instead of scoring zeros. A scoped run has
-	// already refused a different identity, so it has nothing to prune.
-	pruned := 0
-	if embProvider.Caps().Enabled() {
-		if !req.Scoped {
-			removed, err := db.DeleteEmbeddingsNotNamed(ctx, database, embProvider.Name())
-			if err != nil {
-				return nil, fmt.Errorf("index stale embedding cleanup failed: %w", err)
+	var deleted int64
+	var pruned int
+	var snapshot db.CorpusSnapshot
+	var dbStats *db.Stats
+	// Everything the run changes is published in this one transaction, so a failure leaves
+	// the index exactly as it was: no document without its vectors, no source half refreshed.
+	err = db.InTransaction(ctx, database, func(tx *sql.Tx) error {
+		for _, staged := range stagedDocuments {
+			if err := db.ApplyDocumentPlan(ctx, tx, staged.record, staged.chunks, staged.plan); err != nil {
+				return fmt.Errorf("index persistence failed for page %s: %w", staged.record.ID, err)
 			}
-			pruned = int(removed)
+			written, err := db.UpsertEmbeddings(ctx, tx, staged.vectors)
+			if err != nil {
+				return fmt.Errorf("index embedding persistence failed for page %s: %w", staged.record.ID, err)
+			}
+			embeddingWrites += written
 		}
-		if err := db.RecordEmbeddingRun(ctx, database, run.ID, embProvider.Name(), embProvider.Dimension(), embProvider.Caps().Capability()); err != nil {
-			return nil, fmt.Errorf("index embedding run recording failed: %w", err)
-		}
-	}
-
-	if err := db.CompleteRun(ctx, database, run.ID); err != nil {
-		return nil, fmt.Errorf("index run completion failed: %w", err)
-	}
-
-	// Record the crawl the index was built from, so a later report can show how
-	// stale the index is relative to the crawler output. A scoped run that read no
-	// crawler output has no crawl to describe: writing its empty snapshot would replace
-	// the latest one and hide that the untouched crawler sources may be stale, so the
-	// previous snapshot stays in force with its original indexing time.
-	snapshot := db.CorpusSnapshot{
-		RunID:       run.ID,
-		StartedAt:   crawl.StartedAt,
-		CompletedAt: crawl.CompletedAt,
-		SucceededAt: crawl.SucceededAt,
-		Mode:        crawl.Mode,
-		SeedCount:   crawl.SeedCount,
-		PageCount:   crawl.PageCount,
-	}
-	preserved := false
-	if req.Scoped && len(crawls) == 0 {
-		previous, err := db.LatestCorpusSnapshot(ctx, database)
+		written, err := db.UpsertEmbeddings(ctx, tx, retainedVectors)
 		if err != nil {
-			return nil, fmt.Errorf("index corpus snapshot failed: %w", err)
+			return fmt.Errorf("index retained embedding persistence failed: %w", err)
 		}
-		if previous != nil {
-			snapshot = *previous
-			preserved = true
-		}
-	}
-	if !preserved {
+		embeddingWrites += written
+
 		if req.Scoped {
-			// The snapshot describes the whole index, so a scoped run counts every document
-			// it holds, not only the refreshed ones.
-			total, err := db.GetStats(ctx, database)
-			if err != nil {
-				return nil, fmt.Errorf("index db stats failed: %w", err)
+			sourceIDs := make([]string, 0, len(sources))
+			for _, source := range sources {
+				sourceIDs = append(sourceIDs, source.ID)
 			}
-			snapshot.PageCount = total.Documents
+			deleted, err = db.DeleteSourceDocumentsNotIn(ctx, tx, sourceIDs, keepIDs)
+		} else {
+			deleted, err = db.DeleteDocumentsNotIn(ctx, tx, keepIDs)
 		}
-		if err := db.RecordCorpusSnapshot(ctx, database, run.ID, snapshot); err != nil {
-			return nil, fmt.Errorf("index corpus snapshot failed: %w", err)
+		if err != nil {
+			return fmt.Errorf("index stale cleanup failed: %w", err)
 		}
-		// The recorded row derives IndexedAt from the run, so report the same value here.
-		snapshot.IndexedAt = run.StartedAt.UTC().Format(time.RFC3339Nano)
-	}
-	dbStats, err := db.GetStats(ctx, database)
+
+		// Keep a single vector space per index, and record which identity produced it
+		// so query time can detect a mismatch instead of scoring zeros. A scoped run has
+		// already refused a different identity, so it has nothing to prune.
+		if embProvider.Caps().Enabled() {
+			if !req.Scoped {
+				removed, err := db.DeleteEmbeddingsNotNamed(ctx, tx, embProvider.Name())
+				if err != nil {
+					return fmt.Errorf("index stale embedding cleanup failed: %w", err)
+				}
+				pruned = int(removed)
+			}
+			if err := db.RecordEmbeddingRun(ctx, tx, run.ID, embProvider.Name(), embProvider.Dimension(), embProvider.Caps().Capability()); err != nil {
+				return fmt.Errorf("index embedding run recording failed: %w", err)
+			}
+		}
+
+		if err := db.CompleteRun(ctx, tx, run.ID); err != nil {
+			return fmt.Errorf("index run completion failed: %w", err)
+		}
+
+		snapshot, err = recordSnapshot(ctx, tx, run, req.Scoped, crawl, len(crawls))
+		if err != nil {
+			return err
+		}
+
+		// Read inside the transaction, so a failure here rolls the publication back
+		// instead of reporting an error for a run that already committed.
+		dbStats, err = db.GetStats(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("index db stats failed: %w", err)
+		}
+
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("index db stats failed: %w", err)
+		return nil, err
 	}
 
 	emit(ProgressEvent{Event: "finished", Done: len(documents), Total: len(documents), Summary: &ProgressSummary{
@@ -492,16 +488,68 @@ func resolveIndexProvider(injected embedding.Provider, options embedding.Options
 	return resolution.Provider, resolution.Options, resolution.Source, nil
 }
 
+// stagedDocument is a document read and embedded but not yet written: the run publishes
+// every staged document in one transaction.
+type stagedDocument struct {
+	record  db.DocumentRecord
+	chunks  []db.ChunkRecord
+	plan    db.DocumentPlan
+	vectors []db.EmbeddingRecord
+}
+
+// recordSnapshot stores the crawl the index was built from, so a later report can show how
+// stale the index is relative to the crawler output. A scoped run that read no crawler
+// output has no crawl to describe: writing its empty snapshot would replace the latest one
+// and hide that the untouched crawler sources may be stale, so the previous snapshot stays
+// in force with its original indexing time.
+func recordSnapshot(ctx context.Context, tx *sql.Tx, run *db.Run, scoped bool, crawl indexer.CrawlInfo, crawlSources int) (db.CorpusSnapshot, error) {
+	snapshot := db.CorpusSnapshot{
+		RunID:       run.ID,
+		StartedAt:   crawl.StartedAt,
+		CompletedAt: crawl.CompletedAt,
+		SucceededAt: crawl.SucceededAt,
+		Mode:        crawl.Mode,
+		SeedCount:   crawl.SeedCount,
+		PageCount:   crawl.PageCount,
+	}
+	if scoped && crawlSources == 0 {
+		previous, err := db.LatestCorpusSnapshot(ctx, tx)
+		if err != nil {
+			return snapshot, fmt.Errorf("index corpus snapshot failed: %w", err)
+		}
+		if previous != nil {
+			return *previous, nil
+		}
+	}
+
+	if scoped {
+		// The snapshot describes the whole index, so a scoped run counts every document
+		// it holds, not only the refreshed ones.
+		total, err := db.GetStats(ctx, tx)
+		if err != nil {
+			return snapshot, fmt.Errorf("index db stats failed: %w", err)
+		}
+		snapshot.PageCount = total.Documents
+	}
+	if err := db.RecordCorpusSnapshot(ctx, tx, run.ID, snapshot); err != nil {
+		return snapshot, fmt.Errorf("index corpus snapshot failed: %w", err)
+	}
+	// The recorded row derives IndexedAt from the run, so report the same value here.
+	snapshot.IndexedAt = run.StartedAt.UTC().Format(time.RFC3339Nano)
+
+	return snapshot, nil
+}
+
 // embedStoredChunks embeds the stored text of documents that were not re-read, with the
-// same header the indexing loop uses, and returns the number of vectors written.
-func embedStoredChunks(ctx context.Context, database *sql.DB, provider embedding.Provider, selection []string, documentIDs []string) (int, error) {
+// same header the indexing loop uses, and returns the vectors for the caller to publish.
+func embedStoredChunks(ctx context.Context, database *sql.DB, provider embedding.Provider, selection []string, documentIDs []string) ([]db.EmbeddingRecord, error) {
 	chunks, err := db.ChunksMissingEmbedding(ctx, database, documentIDs, provider.Name())
 	if err != nil {
-		return 0, fmt.Errorf("index retained chunk lookup failed: %w", err)
+		return nil, fmt.Errorf("index retained chunk lookup failed: %w", err)
 	}
 
 	const batchSize = 64
-	written := 0
+	var records []db.EmbeddingRecord
 	for start := 0; start < len(chunks); start += batchSize {
 		batch := chunks[start:min(start+batchSize, len(chunks))]
 		texts := make([]string, 0, len(batch))
@@ -511,23 +559,17 @@ func embedStoredChunks(ctx context.Context, database *sql.DB, provider embedding
 
 		vectors, err := provider.Embed(ctx, embedding.KindDocument, texts)
 		if err != nil {
-			return 0, fmt.Errorf("index retained embedding failed: %w", err)
+			return nil, fmt.Errorf("index retained embedding failed: %w", err)
 		}
-		records := make([]db.EmbeddingRecord, 0, len(vectors))
 		for i, vector := range vectors {
 			if i >= len(batch) {
 				break
 			}
 			records = append(records, db.EmbeddingRecord{ChunkID: batch[i].ID, Name: provider.Name(), Dimension: len(vector), Vector: vector})
 		}
-		count, err := db.UpsertEmbeddings(ctx, database, records)
-		if err != nil {
-			return 0, fmt.Errorf("index retained embedding persistence failed: %w", err)
-		}
-		written += count
 	}
 
-	return written, nil
+	return records, nil
 }
 
 // checkScopedEmbeddingIdentity refuses a scoped run that would leave the index with vectors

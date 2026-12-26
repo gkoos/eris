@@ -26,6 +26,8 @@ const (
 	SkipLink     SkipReason = "link"
 	SkipTooLarge SkipReason = "too_large"
 	SkipNotFile  SkipReason = "not_file"
+	// SkipBadName is a file whose name is not valid UTF-8, so it has no usable key.
+	SkipBadName SkipReason = "bad_name"
 )
 
 // Listing is the result of one scan.

@@ -144,9 +144,14 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		}
 	}
 
+	owned, err := db.OwnedPaths(dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("index db path is invalid: %w", err)
+	}
+
 	sourceResults := make([]SourceResult, 0, len(sources))
 	for _, source := range sources {
-		summary, err := indexer.PreflightSource(source)
+		summary, err := indexer.PreflightSource(source, owned)
 		if err != nil {
 			return nil, fmt.Errorf("index preflight failed for source %q: %w", source.ID, err)
 		}
@@ -228,7 +233,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	}
 
 	// A rebuild starts from an empty database, so nothing is current and every file is read.
-	loadOptions := indexer.LoadOptions{Unchanged: func(documentID string, modifiedAt string) bool {
+	loadOptions := indexer.LoadOptions{Exclude: owned, Unchanged: func(documentID string, modifiedAt string) bool {
 		return db.DocumentCurrent(ctx, database, documentID, modifiedAt, embeddingName)
 	}}
 

@@ -79,8 +79,8 @@ type sourceFile struct {
 // Any other failure, such as an unreadable subfolder, stops the scan: a listing that
 // silently lacks part of the tree would make the index treat the missing documents as
 // deleted and remove them.
-func scanFiles(root string) ([]sourceFile, skipCounts, error) {
-	listing, err := local.Scan(context.Background(), root, local.Options{Match: matchSourceFile})
+func scanFiles(root string, exclude []string) ([]sourceFile, skipCounts, error) {
+	listing, err := local.Scan(context.Background(), root, local.Options{Match: matchSourceFile, Exclude: exclude})
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil, fmt.Errorf("source folder does not exist: %s", root)
@@ -132,23 +132,25 @@ func skipReasonOf(reason acquire.SkipReason) extract.Reason {
 	}
 }
 
-// PreflightSource checks a source with the preflight that fits its type.
-func PreflightSource(source Source) (*PreflightSummary, error) {
+// PreflightSource checks a source with the preflight that fits its type. The paths in exclude
+// are never read as documents.
+func PreflightSource(source Source, exclude []string) (*PreflightSummary, error) {
 	if source.Type == TypeFolder {
-		return PreflightFiles(source.Folder)
+		return PreflightFiles(source.Folder, exclude...)
 	}
 
 	return Preflight(source.Folder)
 }
 
-// PreflightFiles checks a files source folder and counts what it holds.
-func PreflightFiles(folder string) (*PreflightSummary, error) {
+// PreflightFiles checks a files source folder and counts what it holds, leaving out the
+// paths in exclude.
+func PreflightFiles(folder string, exclude ...string) (*PreflightSummary, error) {
 	absFolder, err := filepath.Abs(strings.TrimSpace(folder))
 	if err != nil {
 		return nil, fmt.Errorf("resolve source folder %q: %w", folder, err)
 	}
 
-	files, skips, err := scanFiles(absFolder)
+	files, skips, err := scanFiles(absFolder, exclude)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +184,7 @@ func PreflightFiles(folder string) (*PreflightSummary, error) {
 func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, opts LoadOptions) (Corpus, error) {
 	chunkSize, overlap = normalizeChunking(chunkSize, overlap)
 
-	files, skips, err := scanFiles(source.Folder)
+	files, skips, err := scanFiles(source.Folder, opts.Exclude)
 	if err != nil {
 		return Corpus{}, err
 	}

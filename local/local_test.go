@@ -64,6 +64,13 @@ func TestScanListsMatchingFilesInPathOrder(t *testing.T) {
 	if listing.Items[1].Size != 1 {
 		t.Fatalf("size = %d", listing.Items[1].Size)
 	}
+
+	reader := openRoot(t, root)
+	for _, item := range listing.Items {
+		if _, err := reader.ReadFile(item.Key, 0); err != nil {
+			t.Fatalf("a listed key must be readable: %v", err)
+		}
+	}
 }
 
 func TestScanAcceptsEveryFileWithoutMatch(t *testing.T) {
@@ -201,9 +208,68 @@ func TestScanFollowsARootGivenAsALink(t *testing.T) {
 func TestScanRefusesAnExcludedRoot(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "a.md", "a")
+	write(t, root, "sub/b.md", "b")
 
 	if _, err := Scan(context.Background(), root, Options{Exclude: []string{root}}); !acquire.IsSourceError(err) {
+		t.Fatalf("root: %v", err)
+	}
+	if _, err := Scan(context.Background(), filepath.Join(root, "sub"), Options{Exclude: []string{root}}); !acquire.IsSourceError(err) {
+		t.Fatalf("root below an excluded directory: %v", err)
+	}
+}
+
+func TestScanRefusesARootExcludedThroughALink(t *testing.T) {
+	target := t.TempDir()
+	write(t, target, "a.md", "a")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	if _, err := Scan(context.Background(), link, Options{Exclude: []string{link}}); !acquire.IsSourceError(err) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestScanReportsASourceErrorWhenTheRootVanishesAfterRejectedEntries(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "only.txt", "x")
+
+	match := func(string) (int64, bool) {
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+
+		return 0, false
+	}
+
+	_, err := Scan(context.Background(), root, Options{Match: match})
+	if !acquire.IsSourceError(err) || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestScanSkipsNamesThatAreNotValidText(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows stores names as UTF-16, so an invalid byte becomes a valid replacement character")
+	}
+
+	root := t.TempDir()
+	write(t, root, "good.md", "g")
+	if err := os.WriteFile(filepath.Join(root, "bad\xff.md"), []byte("b"), 0o600); err != nil {
+		t.Skipf("file system rejects the name: %v", err)
+	}
+
+	listing, err := Scan(context.Background(), root, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := keys(listing); !slices.Equal(got, []string{"good.md"}) {
+		t.Fatalf("keys = %v", got)
+	}
+	if listing.Skipped[acquire.SkipBadName] != 1 {
+		t.Fatalf("skipped = %v", listing.Skipped)
 	}
 }
 

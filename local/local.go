@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gkoos/eris-connectors/acquire"
 )
@@ -26,7 +27,8 @@ type Options struct {
 	Match func(name string) (maxSize int64, ok bool)
 	// Exclude lists absolute paths that are never listed. A file is left out, and a
 	// directory is left out with everything below it. Use it for the index database, its
-	// sidecars and any folder the application owns.
+	// sidecars and any folder the application owns. The root itself must not be one of them
+	// or below one: Scan refuses it.
 	Exclude []string
 }
 
@@ -65,7 +67,7 @@ func Scan(ctx context.Context, root string, opts Options) (acquire.Listing, erro
 	excluded := make([]string, 0, len(opts.Exclude))
 	for _, path := range opts.Exclude {
 		resolved := resolveExclude(path)
-		if sameFilePath(resolved, absRoot) {
+		if isWithin(resolved, absRoot) {
 			return acquire.Listing{}, &acquire.SourceError{Root: absRoot, Err: errors.New("the root is excluded")}
 		}
 		excluded = append(excluded, resolved)
@@ -129,8 +131,15 @@ func Scan(ctx context.Context, root string, opts Options) (acquire.Listing, erro
 			return nil
 		}
 
+		key := relKey(absRoot, path)
+		if !utf8.ValidString(key) {
+			// ReadFile cannot take such a key, and a stored key must be valid text.
+			listing.Skipped[acquire.SkipBadName]++
+			return nil
+		}
+
 		listing.Items = append(listing.Items, acquire.Item{
-			Key:     relKey(absRoot, path),
+			Key:     key,
 			ModTime: entryInfo.ModTime(),
 			Size:    entryInfo.Size(),
 		})
@@ -140,12 +149,11 @@ func Scan(ctx context.Context, root string, opts Options) (acquire.Listing, erro
 	if walkErr != nil {
 		return acquire.Listing{}, &acquire.SourceError{Root: absRoot, Err: walkErr}
 	}
-	if len(listing.Gaps) > 0 {
-		// A root that disappears after its children were listed surfaces as gaps at the
-		// children, so confirm it is still there before accepting a partial listing.
-		if _, err := os.Stat(absRoot); err != nil {
-			return acquire.Listing{}, &acquire.SourceError{Root: absRoot, Err: err}
-		}
+	// Whatever the walk saw, a listing is only evidence of what the source holds if the
+	// source is still there. Entries rejected by Match or skipped for being hidden leave
+	// no trace of a vanished root, so it is checked after every walk.
+	if _, err := os.Stat(absRoot); err != nil {
+		return acquire.Listing{}, &acquire.SourceError{Root: absRoot, Err: err}
 	}
 
 	sort.Slice(listing.Items, func(i, j int) bool { return listing.Items[i].Key < listing.Items[j].Key })
@@ -154,16 +162,33 @@ func Scan(ctx context.Context, root string, opts Options) (acquire.Listing, erro
 	return listing, nil
 }
 
-// resolveExclude makes an excluded path comparable with the resolved root: the directory
-// part is resolved through links, and the file itself need not exist, as with a database
-// that has not been created yet.
+// resolveExclude makes an excluded path comparable with the resolved root. An existing path
+// is resolved completely. One that does not exist yet, such as a database not created
+// until the first run, has its directory part resolved instead.
 func resolveExclude(path string) string {
 	path = filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
 	if resolved, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
 		return filepath.Join(resolved, filepath.Base(path))
 	}
 
 	return path
+}
+
+// isWithin reports whether path is parent or lies below it.
+func isWithin(parent string, path string) bool {
+	if sameFilePath(parent, path) {
+		return true
+	}
+
+	prefix := strings.TrimSuffix(parent, string(filepath.Separator)) + string(filepath.Separator)
+	if len(path) < len(prefix) {
+		return false
+	}
+
+	return sameFilePath(prefix, path[:len(prefix)])
 }
 
 func skipEntry(entry fs.DirEntry) error {

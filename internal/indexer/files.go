@@ -168,14 +168,15 @@ func PreflightFiles(folder string, exclude ...string) (*PreflightSummary, error)
 // loadFiles reads a files source: one document per file, identified by its path below the
 // folder. Markdown and text files are read as text; other types go through the extractor
 // registered for their extension. A file that is not text, is empty, is over its size limit
-// or cannot be extracted is left out and counted with its reason, and one that vanished
-// between the scan and the read is simply gone.
+// or cannot be extracted is left out and counted with its reason.
 //
-// Every other read failure stops the run. Leaving the file out would drop its document from
-// the corpus, and the index removes documents the corpus no longer holds, so a permission
-// or I/O error would delete stored documents. A corpus with no documents at all is
-// rejected for the same reason: a folder emptied or made unreadable since the preflight
-// must not wipe what the source held.
+// A file that cannot be read at all, whether the read failed or the file vanished between
+// the scan and the open, is a failure of that item only. Its earlier version stays in the
+// index (it is listed in Retained), the other files refresh, and the next run reads it
+// again. Dropping it from the corpus instead would make the index delete its document over
+// a permission error, an unplugged drive or an editor's save-by-rename. A corpus with no
+// documents and nothing retained is rejected for the same reason: a folder emptied since
+// the preflight must not wipe what the source held.
 //
 // Files are opened through a local.Root on the source folder, which refuses any path that
 // resolves outside it, symbolic links included. The scan already skips links, so this
@@ -208,8 +209,6 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 			switch {
 			case err != nil:
 				return Corpus{}, err
-			case outcome.gone:
-				continue
 			case outcome.reason != "":
 				skips.add(outcome.reason)
 				if isItemFailure(outcome.reason) {
@@ -227,8 +226,6 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 
 		content, err := root.ReadFile(file.RelPath, maxFileSize)
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			continue
 		case errors.Is(err, local.ErrTooLarge):
 			skips.add(extract.ReasonTooLarge)
 			continue
@@ -236,7 +233,9 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 			skips.add(extract.ReasonNotText)
 			continue
 		case err != nil:
-			return Corpus{}, fmt.Errorf("read %s in source folder %s: %w", file.RelPath, source.Folder, err)
+			skips.add(extract.ReasonUnreadable)
+			retained = append(retained, source.ID+"/"+file.RelPath)
+			continue
 		}
 		if !isText(content) {
 			skips.add(extract.ReasonNotText)
@@ -306,7 +305,7 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 // wanted, so its earlier version is kept; an excluded one is gone from the index.
 func isItemFailure(reason extract.Reason) bool {
 	switch reason {
-	case extract.ReasonCorrupt, extract.ReasonEncrypted, extract.ReasonTimeout, extract.ReasonUnsupported:
+	case extract.ReasonCorrupt, extract.ReasonEncrypted, extract.ReasonTimeout, extract.ReasonUnsupported, extract.ReasonUnreadable:
 		return true
 	default:
 		return false
@@ -316,16 +315,14 @@ func isItemFailure(reason extract.Reason) bool {
 // extractedOutcome says what became of an extractor-handled file that produced no document
 // or a partly complete one.
 type extractedOutcome struct {
-	// gone is set when the file vanished between the scan and the read.
-	gone bool
 	// reason is set when the file is left out.
 	reason  extract.Reason
 	partial *PartialDocument
 }
 
 // loadExtracted reads one document format through its extractor. A file the extractor cannot
-// read is a property of the file and is reported through the outcome; an error is returned
-// only when the file itself cannot be opened or read, or the run was cancelled.
+// read, and one that cannot be opened or read at all, are properties of that file and are
+// reported through the outcome; an error is returned only when the run was cancelled.
 func loadExtracted(ctx context.Context, root *local.Root, source Source, file sourceFile, extractor extract.Extractor, chunkSize int, overlap int, opts LoadOptions) (DocumentInput, extractedOutcome, error) {
 	docID := source.ID + "/" + file.RelPath
 	modifiedAt := file.ModTime.UTC().Format(time.RFC3339)
@@ -342,27 +339,25 @@ func loadExtracted(ctx context.Context, root *local.Root, source Source, file so
 
 	handle, size, err := root.Open(file.RelPath, extractor.MaxSize())
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return DocumentInput{}, extractedOutcome{gone: true}, nil
 	case errors.Is(err, local.ErrTooLarge):
 		return DocumentInput{}, extractedOutcome{reason: extract.ReasonTooLarge}, nil
 	case errors.Is(err, local.ErrNotRegular):
 		return DocumentInput{}, extractedOutcome{reason: extract.ReasonNotText}, nil
 	case err != nil:
-		return DocumentInput{}, extractedOutcome{}, fmt.Errorf("read %s in source folder %s: %w", file.RelPath, source.Folder, err)
+		return DocumentInput{}, extractedOutcome{reason: extract.ReasonUnreadable}, nil
 	}
 	defer func() { _ = handle.Close() }()
 
 	// The section reader keeps an extractor inside the size that was checked, even if the
 	// file grows while it is being read. The watch tells a file that cannot be read from one
-	// that is bad: only the second is skipped.
+	// that is bad: the first is retained as unreadable, the second as the extractor's reason.
 	watch := &readWatch{r: io.NewSectionReader(handle, 0, size)}
 	result, err := extract.Run(ctx, extractor, watch, size, opts.Timeout)
 	if ctx.Err() != nil {
 		return DocumentInput{}, extractedOutcome{}, ctx.Err()
 	}
-	if readErr := watch.failure(); readErr != nil {
-		return DocumentInput{}, extractedOutcome{}, fmt.Errorf("read %s in source folder %s: %w", file.RelPath, source.Folder, readErr)
+	if watch.failure() != nil {
+		return DocumentInput{}, extractedOutcome{reason: extract.ReasonUnreadable}, nil
 	}
 	if err != nil {
 		return DocumentInput{}, extractedOutcome{reason: extract.ReasonOf(err)}, nil

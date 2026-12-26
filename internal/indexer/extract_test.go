@@ -181,6 +181,33 @@ func TestLoadFilesListsFailedItemsAsRetainedAndExcludedOnesNot(t *testing.T) {
 	}
 }
 
+func TestLoadFilesRetainsAFileThatVanishesBeforeItIsOpened(t *testing.T) {
+	registerStub(t, 1<<20)
+	root := t.TempDir()
+	writeSourceFile(t, root, "kept.stub", "Page 1|words")
+	writeSourceFile(t, root, "gone.stub", "Page 1|words")
+
+	// The store is asked about a file just before it is opened, which is the moment an
+	// editor's save-by-rename can leave nothing there.
+	vanish := func(documentID string, _ string) bool {
+		if documentID == "docs/gone.stub" {
+			if err := os.Remove(filepath.Join(root, "gone.stub")); err != nil {
+				t.Error(err)
+			}
+		}
+
+		return false
+	}
+
+	corpus, err := loadStubSource(t, root, LoadOptions{Unchanged: vanish})
+	if err != nil {
+		t.Fatalf("a vanished file must not stop the run: %v", err)
+	}
+	if len(corpus.Documents) != 1 || fmt.Sprint(corpus.Retained) != "[docs/gone.stub]" {
+		t.Fatalf("documents = %d, retained = %v, want the vanished file kept for the next refresh", len(corpus.Documents), corpus.Retained)
+	}
+}
+
 func TestLoadFilesFailsWhenNothingIsReadableAndNothingIsRetained(t *testing.T) {
 	registerStub(t, 1<<20)
 	root := t.TempDir()

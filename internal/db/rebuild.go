@@ -20,6 +20,94 @@ func StagedPath(dbPath string) (string, error) {
 	return absPath + ".rebuild", nil
 }
 
+// OwnedPaths lists every file the index at dbPath keeps on disk: the database and its
+// write-ahead log and shared-memory sidecars, the replacement a rebuild stages beside it, and
+// the lock files. A source folder that holds them must not read them as documents.
+func OwnedPaths(dbPath string) ([]string, error) {
+	staged, err := StagedPath(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	live := strings.TrimSuffix(staged, ".rebuild")
+
+	return []string{
+		live, live + "-wal", live + "-shm",
+		staged, staged + "-wal", staged + "-shm",
+		live + ".lock", live + ".writer.lock",
+	}, nil
+}
+
+// DocumentIDsUnder returns the ids of the documents a source holds whose local path is one of
+// paths or lies below one. A path of "." covers the whole source.
+func DocumentIDsUnder(ctx context.Context, database Executor, sourceID string, paths []string) ([]string, error) {
+	if isNilHandle(database) {
+		return nil, fmt.Errorf("database is nil")
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+
+	rows, err := database.QueryContext(ctx, `SELECT id, local_path FROM documents WHERE source_id = ? ORDER BY id`, sourceID)
+	if err != nil {
+		return nil, fmt.Errorf("list documents of source %q: %w", sourceID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var ids []string
+	for rows.Next() {
+		var id, localPath string
+		if err := rows.Scan(&id, &localPath); err != nil {
+			return nil, fmt.Errorf("read document of source %q: %w", sourceID, err)
+		}
+		for _, candidate := range paths {
+			if candidate == "." || localPath == candidate || strings.HasPrefix(localPath, candidate+"/") {
+				ids = append(ids, id)
+				break
+			}
+		}
+	}
+
+	return ids, rows.Err()
+}
+
+// LiveDocumentIDsUnder returns the ids the index at livePath holds for a source at or below the
+// given paths. An index that is absent, unreadable or written by another schema version holds
+// nothing that can be kept, as with CopyRetainedDocuments, and gives none. Any other failure,
+// such as a lock or I/O error, is returned: carrying on would delete what it could not see.
+func LiveDocumentIDsUnder(ctx context.Context, livePath string, sourceID string, paths []string) ([]string, error) {
+	absPath, err := filepath.Abs(strings.TrimSpace(livePath))
+	if err != nil {
+		return nil, fmt.Errorf("resolve db path %q: %w", livePath, err)
+	}
+	if _, err := os.Stat(absPath); err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read live index: %w", err)
+	}
+	live, err := Open(absPath)
+	if err != nil {
+		if isUnreadableDatabase(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("open live index: %w", err)
+	}
+	defer func() { _ = live.Close() }()
+
+	var version int
+	if err := live.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		if isUnreadableDatabase(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read live index version: %w", err)
+	}
+	if version != schemaVersion {
+		return nil, nil
+	}
+
+	return DocumentIDsUnder(ctx, live, sourceID, paths)
+}
+
 // RemoveDatabaseFiles deletes a database file and its write-ahead log and shared-memory
 // sidecars. Missing files are not an error.
 func RemoveDatabaseFiles(path string) error {

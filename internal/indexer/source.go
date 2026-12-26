@@ -41,7 +41,7 @@ func IsKnownType(sourceType string) bool {
 // IsIndexableType reports whether this build can read the type. The remote connectors
 // are not available yet.
 func IsIndexableType(sourceType string) bool {
-	return sourceType == TypeFolder || sourceType == TypeConfluence2md
+	return sourceType == TypeFile || sourceType == TypeFolder || sourceType == TypeConfluence2md
 }
 
 // DefaultSourceID names the source created for a single folder given without an id.

@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -133,6 +134,34 @@ func TestFilesSourceLeavesOutNamesThatAreNotValidText(t *testing.T) {
 	}
 }
 
+func TestFilesSourceLeavesOutExcludedPaths(t *testing.T) {
+	root := t.TempDir()
+	writeSourceFile(t, root, "good.md", "# Good\n\ntext")
+	owned := writeSourceFile(t, root, "index.md", "# The database wearing a Markdown name")
+	writeSourceFile(t, root, "sub/other.md", "# Other\n\ntext")
+
+	summary, err := PreflightFiles(root, owned)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	if summary.PageCount != 2 {
+		t.Fatalf("preflight counted %d pages, want 2 without the excluded file", summary.PageCount)
+	}
+
+	corpus, err := LoadSourceWith(context.Background(), Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0, LoadOptions{Exclude: []string{owned}})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	for _, doc := range corpus.Documents {
+		if doc.PageID == "index.md" {
+			t.Fatalf("the excluded file was read as a document: %+v", doc)
+		}
+	}
+	if len(corpus.Documents) != 2 {
+		t.Fatalf("documents = %d, want 2", len(corpus.Documents))
+	}
+}
+
 func TestLoadFilesSkipsFilesOverTheSizeLimit(t *testing.T) {
 	root := t.TempDir()
 	writeSourceFile(t, root, "small.md", "# Small\n\ntext")
@@ -142,6 +171,20 @@ func TestLoadFilesSkipsFilesOverTheSizeLimit(t *testing.T) {
 
 	if len(corpus.Documents) != 1 || corpus.Documents[0].Title != "Small" || corpus.Skipped != 1 {
 		t.Fatalf("documents = %d, skipped = %d, want only the small file with the huge one counted", len(corpus.Documents), corpus.Skipped)
+	}
+}
+
+func TestLoadFilesTreatsAFolderOfOnlyLinksAsEmpty(t *testing.T) {
+	outside := t.TempDir()
+	writeSourceFile(t, outside, "secret.md", "# Secret\n\nmust not be indexed")
+	root := t.TempDir()
+	if err := os.Symlink(filepath.Join(outside, "secret.md"), filepath.Join(root, "link.md")); err != nil {
+		t.Skipf("cannot create symbolic links here: %v", err)
+	}
+
+	corpus := loadFilesSource(t, root)
+	if len(corpus.Documents) != 0 {
+		t.Fatalf("documents = %d, want an empty corpus that clears the source", len(corpus.Documents))
 	}
 }
 
@@ -216,8 +259,8 @@ func TestPreflightFiles(t *testing.T) {
 		t.Fatalf("a file instead of a folder: err = %v", err)
 	}
 
-	_, err = PreflightFiles(t.TempDir())
-	if err == nil || !strings.Contains(err.Error(), MetadataFileName) {
-		t.Fatalf("an empty folder must be rejected with a hint about %s: %v", MetadataFileName, err)
+	summary, err = PreflightFiles(t.TempDir())
+	if err != nil || summary.PageCount != 0 {
+		t.Fatalf("an empty folder that can be read is a valid source: %+v, %v", summary, err)
 	}
 }

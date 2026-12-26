@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -109,6 +111,20 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		return nil, fmt.Errorf("a scoped run cannot rebuild: a rebuild recreates the whole index")
 	}
 
+	// The index may live inside a source folder, and taking its lock creates that folder.
+	// A folder that does not exist is a mistake, not an empty source, so it is refused
+	// before anything can bring it into being.
+	for _, source := range req.Sources {
+		folder := strings.TrimSpace(source.Folder)
+		sourceType := strings.TrimSpace(source.Type)
+		if sourceType != "" && !indexer.IsIndexableType(sourceType) {
+			continue
+		}
+		if _, err := os.Stat(folder); folder != "" && errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("index preflight failed for source %q: source folder does not exist: %s", strings.TrimSpace(source.ID), folder)
+		}
+	}
+
 	// A rebuild deletes the database files, so it must be the only user; every
 	// other run shares the index with queries.
 	lock, err := db.AcquireLock(dbPath, req.Rebuild)
@@ -144,9 +160,14 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		}
 	}
 
+	owned, err := db.OwnedPaths(dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("index db path is invalid: %w", err)
+	}
+
 	sourceResults := make([]SourceResult, 0, len(sources))
 	for _, source := range sources {
-		summary, err := indexer.PreflightSource(source)
+		summary, err := indexer.PreflightSource(source, owned)
 		if err != nil {
 			return nil, fmt.Errorf("index preflight failed for source %q: %w", source.ID, err)
 		}
@@ -228,7 +249,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	}
 
 	// A rebuild starts from an empty database, so nothing is current and every file is read.
-	loadOptions := indexer.LoadOptions{Unchanged: func(documentID string, modifiedAt string) bool {
+	loadOptions := indexer.LoadOptions{Exclude: owned, Unchanged: func(documentID string, modifiedAt string) bool {
 		return db.DocumentCurrent(ctx, database, documentID, modifiedAt, embeddingName)
 	}}
 
@@ -258,6 +279,18 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		sourceResults[i].PartialDocuments = corpus.Partial
 		sourceResults[i].UnreadableFiles = len(corpus.Retained)
 		retainedIDs = append(retainedIDs, corpus.Retained...)
+
+		// Part of the tree vanished while it was listed, so the documents the index holds
+		// below it are neither confirmed nor deleted: they are kept like unreadable items
+		// and the next complete listing decides.
+		if len(corpus.Gaps) > 0 {
+			gapIDs, err := db.LiveDocumentIDsUnder(ctx, dbPath, source.ID, corpus.Gaps)
+			if err != nil {
+				return nil, fmt.Errorf("index ingestion failed for source %q: %w", source.ID, err)
+			}
+			sourceResults[i].UnreadableFiles += len(gapIDs)
+			retainedIDs = append(retainedIDs, gapIDs...)
+		}
 		totalPages += len(corpus.Documents)
 		totalChecked += sourceResults[i].CheckedFiles
 	}

@@ -1,11 +1,14 @@
 package indexer
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/gkoos/eris-connectors/local"
 )
 
 const MetadataFileName = "metadata.json"
@@ -79,22 +82,19 @@ func Preflight(folder string) (*PreflightSummary, error) {
 	}
 
 	metaPath := filepath.Join(absFolder, MetadataFileName)
-	metaBytes, err := os.ReadFile(metaPath)
+	_, meta, err := loadMetadata(absFolder)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("missing required file %s", metaPath)
 		}
-		return nil, fmt.Errorf("read metadata file %s: %w", metaPath, err)
+		return nil, err
 	}
 
-	var meta metadataFile
-	if err := json.Unmarshal(metaBytes, &meta); err != nil {
-		return nil, fmt.Errorf("parse metadata file %s: %w", metaPath, err)
+	root, err := local.Open(absFolder)
+	if err != nil {
+		return nil, fmt.Errorf("open input folder %s: %w", absFolder, err)
 	}
-
-	if len(meta.Pages) == 0 {
-		return nil, fmt.Errorf("metadata file %s has empty pages corpus", metaPath)
-	}
+	defer func() { _ = root.Close() }()
 
 	checked := 0
 	for pageID, page := range meta.Pages {
@@ -104,22 +104,22 @@ func Preflight(folder string) (*PreflightSummary, error) {
 		}
 
 		mdPath := filepath.Join(absFolder, filepath.FromSlash(localPath))
-		mdInfo, err := os.Stat(mdPath)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil, fmt.Errorf("markdown file referenced by metadata.pages[%s].local_path not found: %s", pageID, mdPath)
-			}
-			return nil, fmt.Errorf("stat markdown file %s: %w", mdPath, err)
-		}
-		if mdInfo.IsDir() {
-			return nil, fmt.Errorf("metadata.pages[%s].local_path points to a directory, expected markdown file: %s", pageID, mdPath)
-		}
-
-		f, err := os.Open(mdPath)
-		if err != nil {
+		handle, _, err := root.Open(filepath.ToSlash(localPath), 0)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil, fmt.Errorf("markdown file referenced by metadata.pages[%s].local_path not found: %s", pageID, mdPath)
+		case errors.Is(err, local.ErrNotRegular):
+			return nil, fmt.Errorf("metadata.pages[%s].local_path points to a directory or other file that is not a regular file, expected markdown file: %s", pageID, mdPath)
+		case errors.Is(err, local.ErrBadKey):
+			return nil, fmt.Errorf("metadata.pages[%s].local_path is not a path inside the folder: %s", pageID, localPath)
+		case err != nil && !isolatedPageFailure(err):
 			return nil, fmt.Errorf("open markdown file %s: %w", mdPath, err)
+		case err != nil:
+			// A page that cannot be opened now is that page's failure: the run keeps what
+			// the index holds for it and refreshes the others.
+			continue
 		}
-		_ = f.Close()
+		_ = handle.Close()
 		checked++
 	}
 

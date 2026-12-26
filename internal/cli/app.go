@@ -1140,13 +1140,18 @@ func normalizeSources(sources []indexer.Source) ([]indexer.Source, error) {
 }
 
 // resolveIndexDBPath keeps the default database inside the indexed folder only when
-// there is one folder to put it in; several sources need an explicit location.
+// there is one folder to put it in; several sources, or a single file, need an explicit
+// location.
 func resolveIndexDBPath(sources []indexer.Source, dbPathFlag string, configuredPath string) (string, error) {
-	if len(sources) > 1 && strings.TrimSpace(dbPathFlag) == "" && strings.TrimSpace(configuredPath) == "" {
+	explicit := strings.TrimSpace(dbPathFlag) != "" || strings.TrimSpace(configuredPath) != ""
+	if len(sources) > 1 && !explicit {
 		return "", errors.New("indexing several sources needs --db or db.path, because there is no single folder to hold the database")
 	}
-	if sources[0].Folder == "" && strings.TrimSpace(dbPathFlag) == "" && strings.TrimSpace(configuredPath) == "" {
+	if sources[0].Folder == "" && !explicit {
 		return "", errors.New("a source without a local path needs --db or db.path, because there is no folder to hold the database")
+	}
+	if info, err := os.Stat(sources[0].Folder); !explicit && err == nil && !info.IsDir() {
+		return "", errors.New("indexing a single file needs --db or db.path, because there is no folder to hold the database")
 	}
 
 	return resolveDBPath(sources[0].Folder, dbPathFlag, configuredPath)

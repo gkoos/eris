@@ -2,10 +2,33 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestOwnedPathsNamesEveryFileTheIndexKeepsOnDisk(t *testing.T) {
+	live := filepath.Join(t.TempDir(), "index.db")
+
+	owned, err := OwnedPaths(live)
+	if err != nil {
+		t.Fatalf("owned paths: %v", err)
+	}
+
+	got := map[string]bool{}
+	for _, path := range owned {
+		got[path] = true
+	}
+	for _, suffix := range []string{"", "-wal", "-shm", ".rebuild", ".rebuild-wal", ".rebuild-shm", ".lock", ".writer.lock"} {
+		if !got[live+suffix] {
+			t.Errorf("missing %s from %v", live+suffix, owned)
+		}
+	}
+	if len(owned) != 8 {
+		t.Errorf("got %d paths, want 8: %v", len(owned), owned)
+	}
+}
 
 func TestCopyRetainedDocumentsCarriesOnlyTheNamedDocumentsAndVectors(t *testing.T) {
 	ctx := context.Background()
@@ -50,6 +73,29 @@ func TestCopyRetainedDocumentsCarriesOnlyTheNamedDocumentsAndVectors(t *testing.
 	var other int
 	if err := staged.QueryRowContext(ctx, `SELECT COUNT(*) FROM embeddings WHERE name <> 'stub:a'`).Scan(&other); err != nil || other != 0 {
 		t.Fatalf("vectors of another identity = %d, %v, want none carried", other, err)
+	}
+}
+
+func TestDocumentIDsUnderFindsTheDocumentsAtOrBelowAGap(t *testing.T) {
+	ctx := context.Background()
+	database := newTestDatabase(t)
+	for _, localPath := range []string{"a/b.md", "a/c/d.md", "ab/e.md", "f.md"} {
+		doc, chunks := documentWithSections("docs/"+localPath, "docs", localPath)
+		doc.LocalPath = localPath
+		if _, _, err := UpsertDocumentWithChunks(ctx, database, doc, chunks, ""); err != nil {
+			t.Fatalf("insert %s: %v", localPath, err)
+		}
+	}
+
+	got, err := DocumentIDsUnder(ctx, database, "docs", []string{"a", "f.md"})
+	if err != nil || fmt.Sprint(got) != "[docs/a/b.md docs/a/c/d.md docs/f.md]" {
+		t.Fatalf("ids = %v, %v, want the folder's contents and the file, not the sibling that shares a prefix", got, err)
+	}
+	if all, err := DocumentIDsUnder(ctx, database, "docs", []string{"."}); err != nil || len(all) != 4 {
+		t.Fatalf("a gap at the root = %v, %v, want every document", all, err)
+	}
+	if other, err := DocumentIDsUnder(ctx, database, "elsewhere", []string{"."}); err != nil || len(other) != 0 {
+		t.Fatalf("another source = %v, %v, want none", other, err)
 	}
 }
 

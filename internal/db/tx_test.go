@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -172,5 +173,20 @@ func TestApplyDocumentPlanStoresATrimmedPageID(t *testing.T) {
 	}
 	if stored != "1" {
 		t.Fatalf("stored page id = %q, want %q", stored, "1")
+	}
+}
+
+func TestExecutorHelpersRejectTypedNilHandles(t *testing.T) {
+	ctx := context.Background()
+	var nilDB *sql.DB
+	var nilTx *sql.Tx
+
+	for name, handle := range map[string]Executor{"database": nilDB, "transaction": nilTx} {
+		if _, err := GetStats(ctx, handle); err == nil || !strings.Contains(err.Error(), "database is nil") {
+			t.Fatalf("GetStats with a nil %s: err = %v, want a database is nil error", name, err)
+		}
+		if _, err := EmbeddingManifest(ctx, handle); err == nil || !strings.Contains(err.Error(), "database is nil") {
+			t.Fatalf("EmbeddingManifest with a nil %s: err = %v, want a database is nil error", name, err)
+		}
 	}
 }

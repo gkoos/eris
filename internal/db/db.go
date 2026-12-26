@@ -694,7 +694,7 @@ func BeginRun(ctx context.Context, database *sql.DB, mode string) (*Run, error) 
 }
 
 func CompleteRun(ctx context.Context, database Executor, runID string) error {
-	if database == nil {
+	if isNilHandle(database) {
 		return fmt.Errorf("database is nil")
 	}
 	runID = strings.TrimSpace(runID)
@@ -720,7 +720,7 @@ func CompleteRun(ctx context.Context, database Executor, runID string) error {
 }
 
 func GetStats(ctx context.Context, database Executor) (*Stats, error) {
-	if database == nil {
+	if isNilHandle(database) {
 		return nil, fmt.Errorf("database is nil")
 	}
 
@@ -759,7 +759,7 @@ func GetStats(ctx context.Context, database Executor) (*Stats, error) {
 // SourceStats counts documents and chunks per source id. It is empty, not nil, for an
 // index without documents, so the JSON field is always an array.
 func SourceStats(ctx context.Context, database Executor) ([]SourceStat, error) {
-	if database == nil {
+	if isNilHandle(database) {
 		return nil, fmt.Errorf("database is nil")
 	}
 
@@ -830,7 +830,7 @@ FROM documents`
 // is what makes staleness comparable: a crawl completed after the index was written
 // means the corpus has moved on since.
 func LatestCorpusSnapshot(ctx context.Context, database Executor) (*CorpusSnapshot, error) {
-	if database == nil {
+	if isNilHandle(database) {
 		return nil, fmt.Errorf("database is nil")
 	}
 
@@ -866,7 +866,7 @@ LIMIT 1`
 // EmbeddingManifest reports which embeddings are stored so callers can detect
 // that the configured provider no longer matches the index.
 func EmbeddingManifest(ctx context.Context, database Executor) (*Manifest, error) {
-	if database == nil {
+	if isNilHandle(database) {
 		return nil, fmt.Errorf("database is nil")
 	}
 
@@ -917,7 +917,7 @@ ORDER BY name ASC, dimension ASC`)
 
 // RecordEmbeddingRun stores which identity produced the vectors of a run.
 func RecordEmbeddingRun(ctx context.Context, database Executor, runID string, name string, dimension int, capability string) error {
-	if database == nil {
+	if isNilHandle(database) {
 		return fmt.Errorf("database is nil")
 	}
 	runID = strings.TrimSpace(runID)
@@ -1045,7 +1045,7 @@ ORDER BY c.document_id, c.chunk_index`
 // DeleteEmbeddingsNotNamed removes vectors belonging to another identity, so an
 // index only ever holds one vector space.
 func DeleteEmbeddingsNotNamed(ctx context.Context, database Executor, name string) (int64, error) {
-	if database == nil {
+	if isNilHandle(database) {
 		return 0, fmt.Errorf("database is nil")
 	}
 	name = strings.TrimSpace(name)
@@ -1115,7 +1115,7 @@ func UpsertDocumentWithChunks(ctx context.Context, database Executor, doc Docume
 // writing nothing. A caller that must embed before it writes plans first, embeds the
 // documents that are rewritten, and then applies every plan in one transaction.
 func PlanDocument(ctx context.Context, database Executor, doc DocumentRecord, chunks []ChunkRecord, embeddingName string, header ...EmbeddingHeader) (DocumentPlan, error) {
-	if database == nil {
+	if isNilHandle(database) {
 		return DocumentPlan{}, fmt.Errorf("database is nil")
 	}
 	doc.ID = strings.TrimSpace(doc.ID)
@@ -1184,7 +1184,7 @@ func PlanDocument(ctx context.Context, database Executor, doc DocumentRecord, ch
 // ApplyDocumentPlan writes what PlanDocument decided. Given a transaction it joins it, so
 // the caller commits the document together with its vectors and everything else.
 func ApplyDocumentPlan(ctx context.Context, database Executor, doc DocumentRecord, chunks []ChunkRecord, plan DocumentPlan) error {
-	if database == nil {
+	if isNilHandle(database) {
 		return fmt.Errorf("database is nil")
 	}
 	doc.ID = strings.TrimSpace(doc.ID)
@@ -1282,7 +1282,7 @@ func updateDocumentMetadata(ctx context.Context, tx *sql.Tx, doc DocumentRecord)
 // RecordCorpusSnapshot stores the crawl a run indexed, so a later report can show
 // how stale the index is.
 func RecordCorpusSnapshot(ctx context.Context, database Executor, runID string, snapshot CorpusSnapshot) error {
-	if database == nil {
+	if isNilHandle(database) {
 		return fmt.Errorf("database is nil")
 	}
 
@@ -1325,7 +1325,7 @@ func questionMarks(n int) string {
 }
 
 func UpsertEmbeddings(ctx context.Context, database Executor, records []EmbeddingRecord) (int, error) {
-	if database == nil {
+	if isNilHandle(database) {
 		return 0, fmt.Errorf("database is nil")
 	}
 	if len(records) == 0 {
@@ -1380,7 +1380,7 @@ func upsertEmbeddingsInTx(ctx context.Context, tx *sql.Tx, records []EmbeddingRe
 // its rows are deleted explicitly; left behind, they would duplicate a chunk's lexical hit
 // once a document with the same chunk ids is indexed again.
 func DeleteDocumentsNotIn(ctx context.Context, database Executor, keepIDs []string) (int64, error) {
-	if database == nil {
+	if isNilHandle(database) {
 		return 0, fmt.Errorf("database is nil")
 	}
 
@@ -1410,7 +1410,7 @@ func DeleteDocumentsNotIn(ctx context.Context, database Executor, keepIDs []stri
 // never touched. An empty keepIDs clears the listed sources, which is how a source whose
 // scan found nothing left ends up empty while the others stay intact.
 func DeleteSourceDocumentsNotIn(ctx context.Context, database Executor, sourceIDs []string, keepIDs []string) (int64, error) {
-	if database == nil {
+	if isNilHandle(database) {
 		return 0, fmt.Errorf("database is nil")
 	}
 
@@ -1605,7 +1605,7 @@ func sourceCounts(ctx context.Context, q queryer) (map[string]int, error) {
 	return counts, nil
 }
 func SearchLexical(ctx context.Context, database Executor, queryText string, filters SearchFilters) ([]Candidate, error) {
-	if database == nil {
+	if isNilHandle(database) {
 		return nil, fmt.Errorf("database is nil")
 	}
 	queryText = strings.TrimSpace(queryText)
@@ -1668,7 +1668,7 @@ LIMIT ?`, candidateColumns, ftsBM25Weights, strings.Join(where, " AND "), ftsBM2
 // retained chunkK chunks are then hydrated in one follow-up query, which keeps the
 // returned Candidate values identical to the lexical channel's.
 func SearchVector(ctx context.Context, database Executor, queryVector []float32, filters SearchFilters) ([]Candidate, error) {
-	if database == nil {
+	if isNilHandle(database) {
 		return nil, fmt.Errorf("database is nil")
 	}
 	if len(queryVector) == 0 {
@@ -1811,7 +1811,7 @@ WHERE c.id IN (%s)`, candidateColumns, questionMarks(len(batch)))
 }
 
 func FetchChunkWindow(ctx context.Context, database Executor, documentID string, centerIndex int, expand int) ([]ChunkWindowItem, error) {
-	if database == nil {
+	if isNilHandle(database) {
 		return nil, fmt.Errorf("database is nil")
 	}
 	documentID = strings.TrimSpace(documentID)

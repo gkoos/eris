@@ -15,6 +15,24 @@ type Executor interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// isNilHandle reports whether an Executor is missing. A nil *sql.DB or *sql.Tx stored in the
+// interface is not == nil, so the check looks inside it.
+func isNilHandle(ex Executor) bool {
+	if ex == nil {
+		return true
+	}
+	switch handle := ex.(type) {
+	case *sql.DB:
+		return handle == nil
+	case *sql.Tx:
+		return handle == nil
+	case *sql.Conn:
+		return handle == nil
+	}
+
+	return false
+}
+
 // InTransaction runs fn in one write transaction and commits only when fn returns nil.
 // Everything fn does must go through tx: a statement on the database itself would wait for
 // this transaction's write lock and fail with a busy error.
@@ -66,6 +84,10 @@ func InReadSnapshot(ctx context.Context, database *sql.DB, fn func(ex Executor) 
 // withTransaction runs fn in the caller's transaction when ex is one, and in a transaction
 // of its own when ex is a database.
 func withTransaction(ctx context.Context, ex Executor, fn func(tx *sql.Tx) error) error {
+	if isNilHandle(ex) {
+		return fmt.Errorf("database is nil")
+	}
+
 	switch handle := ex.(type) {
 	case *sql.Tx:
 		return fn(handle)

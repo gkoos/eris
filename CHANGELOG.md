@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/gkoos/eris-connectors/compare/v1.2.0...v1.3.0) (2026-12-26)
+
+
+### Features
+
+* **confluence:** add the Confluence client and crawler ([#9](https://github.com/gkoos/eris-connectors/issues/9)) ([399137a](https://github.com/gkoos/eris-connectors/commit/399137a4aae15dd85d99926ffdb5334b4fdd1b04))
+
 ## [1.2.0](https://github.com/gkoos/eris-connectors/compare/v1.1.0...v1.2.0) (2026-12-26)
 
 

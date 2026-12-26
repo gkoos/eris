@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gkoos/eris-connectors/local"
@@ -300,10 +301,17 @@ func loadCorpus(source Source, chunkSize int, overlap int) (Corpus, error) {
 
 // isolatedPageFailure tells a page that cannot be read right now from a manifest that does
 // not match its folder. A page that is absent, not a regular file or outside the folder
-// means the manifest is wrong, which fails the source. Any other failure, such as a
-// permission or I/O error, belongs to that page alone.
+// means the manifest is wrong, which fails the source. A permission or other operating
+// system error (an I/O error, say) belongs to that page alone. The rooted reader reports
+// a link that escapes the folder with a plain error that is not an operating system one,
+// so it fails the source as well.
 func isolatedPageFailure(err error) bool {
-	return !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, local.ErrNotRegular) && !errors.Is(err, local.ErrBadKey)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, local.ErrNotRegular) || errors.Is(err, local.ErrBadKey) {
+		return false
+	}
+
+	var errno syscall.Errno
+	return errors.Is(err, fs.ErrPermission) || errors.As(err, &errno)
 }
 
 // mergePageMetadata combines what metadata.json says about a page with what its front

@@ -127,6 +127,71 @@ func TestLoadCorpusRetainsAnUnreadablePageAndLoadsItsSiblings(t *testing.T) {
 	}
 }
 
+func TestLoadCorpusAndPreflightFailOnAPageThatIsNotAFileInsideTheFolder(t *testing.T) {
+	outside := t.TempDir()
+	writeFileOrFail(t, filepath.Join(outside, "secret.md"), "# Secret\n")
+
+	cases := map[string]func(t *testing.T, dir string) string{
+		"a directory": func(t *testing.T, dir string) string {
+			if err := os.Mkdir(filepath.Join(dir, "sub.md"), 0o755); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			return "sub.md"
+		},
+		"a parent traversal": func(t *testing.T, dir string) string {
+			return "../" + filepath.Base(outside) + "/secret.md"
+		},
+		"a symlink outside the folder": func(t *testing.T, dir string) string {
+			if err := os.Symlink(filepath.Join(outside, "secret.md"), filepath.Join(dir, "link.md")); err != nil {
+				t.Skipf("symlinks are not available: %v", err)
+			}
+			return "link.md"
+		},
+	}
+
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := writeMetadataCorpus(t, `{"pages":{}}`, "# One\n")
+			bad := setup(t, dir)
+			metadata := `{"pages":{"1":{"local_path":"page.md"},"2":{"local_path":"` + bad + `"}}}`
+			writeFileOrFail(t, filepath.Join(dir, MetadataFileName), metadata)
+
+			if _, err := LoadCorpus(dir, DefaultChunkSize, DefaultChunkOverlap); err == nil {
+				t.Fatal("loading must fail rather than retain the page")
+			}
+			if _, err := Preflight(dir); err == nil {
+				t.Fatal("preflight must fail rather than skip the page")
+			}
+		})
+	}
+}
+
+func TestPreflightSkipsAnUnreadablePageWithoutCountingIt(t *testing.T) {
+	skipIfPermissionsAreNotEnforced(t)
+
+	dir := writeMetadataCorpus(t, `{"pages":{"1":{"local_path":"page.md"},"2":{"local_path":"locked.md"}}}`, "# One\n")
+	writeFileOrFail(t, filepath.Join(dir, "locked.md"), "# Two\n")
+	if err := os.Chmod(filepath.Join(dir, "locked.md"), 0o000); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+
+	summary, err := Preflight(dir)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	if summary.MarkdownChecked != 1 {
+		t.Fatalf("markdown checked = %d, want 1", summary.MarkdownChecked)
+	}
+}
+
+func writeFileOrFail(t *testing.T, path string, content string) {
+	t.Helper()
+
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
 func TestLoadCorpusFailsOnAMissingPageFile(t *testing.T) {
 	metadata := `{"pages":{"1":{"local_path":"page.md"},"2":{"local_path":"gone.md"}}}`
 	if _, err := LoadCorpus(writeMetadataCorpus(t, metadata, "# One\n"), DefaultChunkSize, DefaultChunkOverlap); err == nil {

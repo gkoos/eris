@@ -112,6 +112,8 @@ func Preflight(folder string) (*PreflightSummary, error) {
 			return nil, fmt.Errorf("metadata.pages[%s].local_path points to a directory or other file that is not a regular file, expected markdown file: %s", pageID, mdPath)
 		case errors.Is(err, local.ErrBadKey):
 			return nil, fmt.Errorf("metadata.pages[%s].local_path is not a path inside the folder: %s", pageID, localPath)
+		case err != nil && !isolatedPageFailure(err):
+			return nil, fmt.Errorf("open markdown file %s: %w", mdPath, err)
 		case err != nil:
 			// A page that cannot be opened now is that page's failure: the run keeps what
 			// the index holds for it and refreshes the others.

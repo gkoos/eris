@@ -55,6 +55,9 @@ type DocumentInput struct {
 	// both are stored so a reader never has to stitch chunks back together.
 	Content  string
 	Sections []SectionInput
+	// Partial is set when the extractor could not read the whole file. The store remembers
+	// it so the next run reads the file again and still reports the warning.
+	Partial bool
 	// Unchanged marks a document the store already holds at this modification time. It
 	// carries only identity: the file was not read, so there are no chunks, and the index
 	// run keeps what is stored instead of writing it.
@@ -166,7 +169,7 @@ func LoadSource(source Source, chunkSize int, overlap int) (Corpus, error) {
 // LoadSourceWith is LoadSource with a context, which stops the read of a large folder, and
 // options.
 func LoadSourceWith(ctx context.Context, source Source, chunkSize int, overlap int, opts LoadOptions) (Corpus, error) {
-	if source.Type == TypeFiles {
+	if source.Type == TypeFolder {
 		return loadFiles(ctx, source, chunkSize, overlap, opts)
 	}
 

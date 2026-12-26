@@ -62,7 +62,7 @@ func registerStubFormat(t *testing.T) *int {
 }
 
 func docSources(root string) []indexer.Source {
-	return []indexer.Source{{ID: "docs", Type: indexer.TypeFiles, Folder: root}}
+	return []indexer.Source{{ID: "docs", Type: indexer.TypeFolder, Folder: root}}
 }
 
 // setModTime gives a file a distinct modification time. The store keeps whole seconds, so a
@@ -107,7 +107,7 @@ func TestIndexReadsDocumentFormatsAndFindsThemByBreadcrumb(t *testing.T) {
 		}
 	}
 	found, err := Query(ctx, dbPath, query.Request{Text: "glossary", Mode: "lexical", TopK: 5, CandidateK: 10})
-	if err != nil || len(found.Results) != 1 || found.Results[0].DocumentID != "docs/guide.stub" || found.Results[0].SourceType != indexer.TypeFiles || found.Results[0].Title != "guide" {
+	if err != nil || len(found.Results) != 1 || found.Results[0].DocumentID != "docs/guide.stub" || found.Results[0].SourceType != indexer.TypeFolder || found.Results[0].Title != "guide" {
 		t.Fatalf("result = %+v, %v, want the document under its path with the file name as title", found, err)
 	}
 }
@@ -311,6 +311,24 @@ func TestIndexReportsSkipReasonsAndPartialDocuments(t *testing.T) {
 	}
 	if len(source.PartialDocuments) != 1 || source.PartialDocuments[0] != (indexer.PartialDocument{Path: "cut.stub", Reason: "pages failed", Missing: 1, Total: 3}) {
 		t.Fatalf("partial = %+v, want the cut document reported", source.PartialDocuments)
+	}
+}
+
+func TestIndexKeepsReportingAPartialDocumentOnTheNextRun(t *testing.T) {
+	registerStubFormat(t)
+	root := writeNotesFolder(t, map[string]string{"cut.stub": "P|some words\nPARTIAL"})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	request := IndexRequest{Sources: docSources(root), DBPath: dbPath, Provider: embeddingtest.New(8)}
+
+	for run := 1; run <= 2; run++ {
+		resp, err := Index(context.Background(), request)
+		if err != nil {
+			t.Fatalf("run %d: %v", run, err)
+		}
+		source := resp.Sources[0]
+		if len(source.PartialDocuments) != 1 || source.Outcome != db.OutcomeSuccessWithWarnings {
+			t.Fatalf("run %d: partial = %+v, outcome = %q, want the gap reported again", run, source.PartialDocuments, source.Outcome)
+		}
 	}
 }
 

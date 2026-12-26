@@ -162,7 +162,7 @@ func scanFiles(root string) ([]sourceFile, skipCounts, error) {
 
 // PreflightSource checks a source with the preflight that fits its type.
 func PreflightSource(source Source) (*PreflightSummary, error) {
-	if source.Type == TypeFiles {
+	if source.Type == TypeFolder {
 		return PreflightFiles(source.Folder)
 	}
 
@@ -245,6 +245,7 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 			}
 			if outcome.partial != nil {
 				partial = append(partial, *outcome.partial)
+				doc.Partial = true
 			}
 			docs = append(docs, doc)
 			continue
@@ -299,7 +300,7 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 			ID:          docID,
 			PageID:      file.RelPath,
 			SourceID:    source.ID,
-			SourceType:  TypeFiles,
+			SourceType:  TypeFolder,
 			Title:       title,
 			LocalPath:   file.RelPath,
 			ModifiedAt:  file.ModTime.UTC().Format(time.RFC3339),
@@ -358,7 +359,7 @@ func loadExtracted(ctx context.Context, root *os.Root, source Source, file sourc
 	// extracts every document every time.
 	if opts.Unchanged != nil && opts.Unchanged(docID, modifiedAt) {
 		return DocumentInput{
-			ID: docID, PageID: file.RelPath, SourceID: source.ID, SourceType: TypeFiles,
+			ID: docID, PageID: file.RelPath, SourceID: source.ID, SourceType: TypeFolder,
 			LocalPath: file.RelPath, ModifiedAt: modifiedAt, Unchanged: true,
 		}, extractedOutcome{}, nil
 	}
@@ -420,7 +421,7 @@ func loadExtracted(ctx context.Context, root *os.Root, source Source, file sourc
 		ID:          docID,
 		PageID:      file.RelPath,
 		SourceID:    source.ID,
-		SourceType:  TypeFiles,
+		SourceType:  TypeFolder,
 		Title:       title,
 		LocalPath:   file.RelPath,
 		ModifiedAt:  modifiedAt,

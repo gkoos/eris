@@ -59,8 +59,8 @@ func TestQueryFiltersBySource(t *testing.T) {
 			got := map[string]bool{}
 			for _, result := range resp.Results {
 				got[result.SourceID] = true
-				if result.SourceType != indexer.TypeConfluence {
-					t.Fatalf("source type = %q, want %q", result.SourceType, indexer.TypeConfluence)
+				if result.SourceType != indexer.TypeConfluence2md {
+					t.Fatalf("source type = %q, want %q", result.SourceType, indexer.TypeConfluence2md)
 				}
 			}
 			if len(got) != len(tc.want) {

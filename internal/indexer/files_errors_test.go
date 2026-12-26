@@ -47,7 +47,7 @@ func TestLoadFilesFailsOnAnUnreadableFileInsteadOfDroppingItsDocument(t *testing
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o644) })
 
-	_, err := LoadSource(Source{ID: "notes", Type: TypeFiles, Folder: root}, 0, 0)
+	_, err := LoadSource(Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0)
 	if err == nil || !strings.Contains(err.Error(), "locked.md") {
 		t.Fatalf("err = %v, want a failure naming the unreadable file", err)
 	}
@@ -62,7 +62,7 @@ func TestLoadFilesFailsWhenNothingIsIndexable(t *testing.T) {
 	if _, err := PreflightFiles(root); err != nil {
 		t.Fatalf("preflight: %v", err)
 	}
-	_, err := LoadSource(Source{ID: "notes", Type: TypeFiles, Folder: root}, 0, 0)
+	_, err := LoadSource(Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0)
 	if err == nil || !strings.Contains(err.Error(), "no indexable files") {
 		t.Fatalf("err = %v, want a corpus with no documents rejected", err)
 	}

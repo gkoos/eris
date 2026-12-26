@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/gkoos/eris/internal/db"
 )
@@ -30,13 +31,13 @@ func seedStatsIndex(t *testing.T, dbPath string) {
 
 	docs := []db.DocumentRecord{
 		{
-			ID: "p1", PageID: "p1", Title: "Alpha", LocalPath: "p1.md", SpaceKey: "ENG",
+			ID: "p1", PageID: "p1", SourceID: "docs", Title: "Alpha", LocalPath: "p1.md", SpaceKey: "ENG",
 			SourceURL: "https://example.test/p1", LastModifiedAt: "2026-01-01T00:00:00Z",
 			CreatedByName: "Ada Lovelace", ModifiedByName: "Ada Lovelace",
 			Host: "a.test", Depth: 0, IsSeed: true, Attachments: 1, ContentHash: "h1",
 		},
 		{
-			ID: "p2", PageID: "p2", Title: "Beta", LocalPath: "p2.md", SpaceKey: "OPS",
+			ID: "p2", PageID: "p2", SourceID: "docs", Title: "Beta", LocalPath: "p2.md", SpaceKey: "OPS",
 			SourceURL: "https://example.test/p2", LastModifiedAt: "2026-01-02T00:00:00Z",
 			CreatedByName: "Grace Hopper", ModifiedByName: "Ada Lovelace",
 			Host: "b.test", Depth: 1, ContentHash: "h2",
@@ -57,16 +58,23 @@ func seedStatsIndex(t *testing.T, dbPath string) {
 	if err := db.CompleteRun(ctx, database, run.ID); err != nil {
 		t.Fatalf("complete run: %v", err)
 	}
-	if err := db.RecordCorpusSnapshot(ctx, database, run.ID, db.CorpusSnapshot{
+	if err := db.RecordSourceState(ctx, database, db.SourceState{
+		SourceID:    "docs",
+		Type:        "confluence2md",
 		RunID:       run.ID,
-		StartedAt:   "2026-05-22T10:00:00Z",
-		CompletedAt: "2026-05-22T10:20:03Z",
-		SucceededAt: "2026-05-22T10:20:03Z",
-		Mode:        "updates",
-		SeedCount:   1,
-		PageCount:   2,
+		AttemptID:   "attempt-1",
+		IndexedAt:   run.StartedAt.UTC().Format(time.RFC3339Nano),
+		CompletedAt: run.StartedAt.UTC().Format(time.RFC3339Nano),
+		Outcome:     db.OutcomeSuccess,
+		Crawl: &db.SourceCrawl{
+			StartedAt:   "2026-05-22T10:00:00Z",
+			CompletedAt: "2026-05-22T10:20:03Z",
+			SucceededAt: "2026-05-22T10:20:03Z",
+			Mode:        "updates",
+			SeedCount:   1,
+		},
 	}); err != nil {
-		t.Fatalf("record corpus snapshot: %v", err)
+		t.Fatalf("record source state: %v", err)
 	}
 }
 
@@ -184,7 +192,7 @@ func TestStatsRefusesAFutureSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if _, err := database.ExecContext(ctx, "PRAGMA user_version = 4;"); err != nil {
+	if _, err := database.ExecContext(ctx, "PRAGMA user_version = 5;"); err != nil {
 		t.Fatalf("stamp schema version: %v", err)
 	}
 	if err := database.Close(); err != nil {
@@ -192,7 +200,7 @@ func TestStatsRefusesAFutureSchema(t *testing.T) {
 	}
 
 	_, err = Stats(ctx, dbPath)
-	want := "database schema 4 is newer than the schema this build writes (3); upgrade eris"
+	want := "database schema 5 is newer than the schema this build writes (4); upgrade eris"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)
 	}
@@ -232,7 +240,7 @@ func TestStatsRefusesAnUnversionedIndex(t *testing.T) {
 	}
 
 	_, err = Stats(ctx, dbPath)
-	want := "database schema 0 is not the schema this build writes (3); rebuild the index with: eris index <folder> --rebuild"
+	want := "database schema 0 is not the schema this build writes (4); rebuild the index with: eris index <folder> --rebuild"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)
 	}

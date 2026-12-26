@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS documents (
   link_out INTEGER NOT NULL DEFAULT 0,
   attachment_count INTEGER NOT NULL DEFAULT 0,
   comment_count INTEGER NOT NULL DEFAULT 0,
+  blob_sha TEXT NOT NULL DEFAULT '',
+  partial INTEGER NOT NULL DEFAULT 0,
   content_hash TEXT NOT NULL,
   metadata_hash TEXT NOT NULL DEFAULT '',
   content TEXT NOT NULL DEFAULT '',
@@ -104,16 +106,26 @@ CREATE TABLE IF NOT EXISTS embedding_runs (
   FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS corpus_snapshot (
-  run_id TEXT PRIMARY KEY,
+-- source_state is the latest committed result of each source, written in the same
+-- transaction as the changes it describes. It has no foreign key to documents, so it
+-- survives a source with zero indexed documents.
+CREATE TABLE IF NOT EXISTS source_state (
+  source_id TEXT PRIMARY KEY,
+  source_type TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  attempt_id TEXT NOT NULL,
+  indexed_at TEXT NOT NULL,
+  completed_at TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  warnings TEXT NOT NULL DEFAULT '[]',
+  commit_sha TEXT NOT NULL DEFAULT '',
+  has_failures INTEGER NOT NULL DEFAULT 0,
+  has_crawl INTEGER NOT NULL DEFAULT 0,
   crawl_started_at TEXT NOT NULL DEFAULT '',
   crawl_completed_at TEXT NOT NULL DEFAULT '',
   crawl_succeeded_at TEXT NOT NULL DEFAULT '',
   crawl_mode TEXT NOT NULL DEFAULT '',
-  seed_count INTEGER NOT NULL DEFAULT 0,
-  page_count INTEGER NOT NULL DEFAULT 0,
-  updated_at TEXT NOT NULL,
-  FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE
+  seed_count INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_documents_space_key ON documents(space_key);
@@ -140,13 +152,13 @@ d.created_at, d.crawled_at, d.version, d.parent_id, d.link_out, c.section, c.sec
 // statements from drifting apart.
 const documentColumns = `page_id, title, local_path, space_key, source_url, canonical_url, host,
 last_modified_at, created_at, crawled_at, version, depth, parent_id, created_by_name, modified_by_name,
-is_seed, link_in, link_out, attachment_count, comment_count, source_id, source_type`
+is_seed, link_in, link_out, attachment_count, comment_count, source_id, source_type, blob_sha, partial`
 
 // schemaVersion identifies the schema this build writes. A database stamped with
 // another version is refused rather than upgraded in place: rebuilding from the
 // crawler output is deterministic, costs no embedding calls for unchanged text, and
 // is the only path that populates every column.
-const schemaVersion = 3
+const schemaVersion = 4
 
 // rebuildHint is the command that fixes every schema mismatch.
 const rebuildHint = "eris index <folder> --rebuild"
@@ -275,6 +287,12 @@ type DocumentRecord struct {
 	LinkOut        int
 	Attachments    int
 	Comments       int
+	// BlobSHA is the git blob id of a github document, the key its next check compares.
+	// It is a string because a SHA does not fit the integer Version column.
+	BlobSHA string
+	// Partial marks a document the extractor could not read completely. It is never
+	// current, so every run reads it again and reports the gap.
+	Partial bool
 	// Content is the document text before chunking. It is written only when the text is,
 	// so a metadata-only update never touches it.
 	Content string
@@ -288,7 +306,7 @@ func (doc DocumentRecord) documentValues() []any {
 		doc.PageID, doc.Title, doc.LocalPath, doc.SpaceKey, doc.SourceURL, doc.CanonicalURL, doc.Host,
 		doc.LastModifiedAt, doc.CreatedAt, doc.CrawledAt, doc.Version, doc.Depth, doc.ParentID,
 		doc.CreatedByName, doc.ModifiedByName, doc.IsSeed, doc.LinkIn, doc.LinkOut, doc.Attachments,
-		doc.Comments, doc.SourceID, doc.SourceType,
+		doc.Comments, doc.SourceID, doc.SourceType, doc.BlobSHA, doc.Partial,
 	}
 }
 
@@ -825,44 +843,6 @@ FROM documents`
 	return coverage, nil
 }
 
-// LatestCorpusSnapshot returns the crawl of the most recent index run that recorded
-// one, and nil when no run did. The reported IndexedAt is when that run started, which
-// is what makes staleness comparable: a crawl completed after the index was written
-// means the corpus has moved on since.
-func LatestCorpusSnapshot(ctx context.Context, database Executor) (*CorpusSnapshot, error) {
-	if isNilHandle(database) {
-		return nil, fmt.Errorf("database is nil")
-	}
-
-	const q = `
-SELECT s.run_id, s.crawl_started_at, s.crawl_completed_at, s.crawl_succeeded_at, s.crawl_mode,
-       s.seed_count, s.page_count, r.started_at
-FROM corpus_snapshot s
-JOIN runs r ON r.id = s.run_id
-ORDER BY r.started_at DESC, s.updated_at DESC
-LIMIT 1`
-
-	snapshot := &CorpusSnapshot{}
-	err := database.QueryRowContext(ctx, q).Scan(
-		&snapshot.RunID,
-		&snapshot.StartedAt,
-		&snapshot.CompletedAt,
-		&snapshot.SucceededAt,
-		&snapshot.Mode,
-		&snapshot.SeedCount,
-		&snapshot.PageCount,
-		&snapshot.IndexedAt,
-	)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("query latest corpus snapshot: %w", err)
-	}
-
-	return snapshot, nil
-}
-
 // EmbeddingManifest reports which embeddings are stored so callers can detect
 // that the configured provider no longer matches the index.
 func EmbeddingManifest(ctx context.Context, database Executor) (*Manifest, error) {
@@ -969,12 +949,13 @@ func DocumentCurrent(ctx context.Context, database *sql.DB, documentID string, m
 	}
 
 	var stored string
+	var partial bool
 	var chunks int
 	err := database.QueryRowContext(ctx, `
-SELECT d.last_modified_at, (SELECT COUNT(*) FROM chunks WHERE document_id = d.id)
+SELECT d.last_modified_at, d.partial, (SELECT COUNT(*) FROM chunks WHERE document_id = d.id)
 FROM documents d
-WHERE d.id = ?`, documentID).Scan(&stored, &chunks)
-	if err != nil || stored != modifiedAt || chunks == 0 {
+WHERE d.id = ?`, documentID).Scan(&stored, &partial, &chunks)
+	if err != nil || stored != modifiedAt || chunks == 0 || partial {
 		return false
 	}
 	if strings.TrimSpace(embeddingName) == "" {
@@ -1132,10 +1113,11 @@ func PlanDocument(ctx context.Context, database Executor, doc DocumentRecord, ch
 		headerFields = header[0]
 	}
 
-	var existingHash, existingMetadataHash, existingTitle, existingSpace string
+	var existingHash, existingMetadataHash, existingTitle, existingSpace, existingBlobSHA string
+	var existingPartial bool
 	err := database.QueryRowContext(
-		ctx, `SELECT content_hash, metadata_hash, title, space_key FROM documents WHERE id = ?`, doc.ID,
-	).Scan(&existingHash, &existingMetadataHash, &existingTitle, &existingSpace)
+		ctx, `SELECT content_hash, metadata_hash, title, space_key, blob_sha, partial FROM documents WHERE id = ?`, doc.ID,
+	).Scan(&existingHash, &existingMetadataHash, &existingTitle, &existingSpace, &existingBlobSHA, &existingPartial)
 	if err != nil && err != sql.ErrNoRows {
 		return DocumentPlan{}, fmt.Errorf("query existing document: %w", err)
 	}
@@ -1158,8 +1140,12 @@ func PlanDocument(ctx context.Context, database Executor, doc DocumentRecord, ch
 		headerChanged := (headerFields.Title && existingTitle != doc.Title) ||
 			(headerFields.Space && existingSpace != doc.SpaceKey)
 
+		// The blob id and the partial flag live outside the hashes, so a change in
+		// either has to reach the row even when the text and metadata are the same.
+		stateMoved := existingBlobSHA != doc.BlobSHA || existingPartial != doc.Partial
+
 		switch {
-		case existingMetadataHash == doc.MetadataHash && vectorsComplete:
+		case existingMetadataHash == doc.MetadataHash && vectorsComplete && !stateMoved:
 			return DocumentPlan{Status: "skipped"}, nil
 		case vectorsComplete && !headerChanged:
 			// Only metadata changed: refresh it without touching chunks or vectors, so
@@ -1274,31 +1260,6 @@ func updateDocumentMetadata(ctx context.Context, tx *sql.Tx, doc DocumentRecord)
 	const ftsTitle = `UPDATE chunks_fts SET title = ? WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id = ?)`
 	if _, err := tx.ExecContext(ctx, ftsTitle, doc.Title, doc.ID); err != nil {
 		return fmt.Errorf("update indexed title: %w", err)
-	}
-
-	return nil
-}
-
-// RecordCorpusSnapshot stores the crawl a run indexed, so a later report can show
-// how stale the index is.
-func RecordCorpusSnapshot(ctx context.Context, database Executor, runID string, snapshot CorpusSnapshot) error {
-	if isNilHandle(database) {
-		return fmt.Errorf("database is nil")
-	}
-
-	runID = strings.TrimSpace(runID)
-	if runID == "" {
-		return fmt.Errorf("run id is empty")
-	}
-
-	const q = `INSERT INTO corpus_snapshot(run_id, crawl_started_at, crawl_completed_at, crawl_succeeded_at, crawl_mode, seed_count, page_count, updated_at)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(run_id) DO UPDATE SET crawl_started_at = excluded.crawl_started_at, crawl_completed_at = excluded.crawl_completed_at,
-crawl_succeeded_at = excluded.crawl_succeeded_at, crawl_mode = excluded.crawl_mode, seed_count = excluded.seed_count,
-page_count = excluded.page_count, updated_at = excluded.updated_at`
-	if _, err := database.ExecContext(ctx, q, runID, snapshot.StartedAt, snapshot.CompletedAt, snapshot.SucceededAt,
-		snapshot.Mode, snapshot.SeedCount, snapshot.PageCount, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-		return fmt.Errorf("record corpus snapshot: %w", err)
 	}
 
 	return nil
@@ -1485,10 +1446,28 @@ func RemoveSourceDocuments(ctx context.Context, database *sql.DB, sourceID strin
 		return SourceRemoval{}, err
 	}
 
-	if deleted == 0 {
+	stateRows, err := deleteSourceState(ctx, tx, sourceID)
+	if err != nil {
+		return SourceRemoval{}, err
+	}
+
+	// A source with no documents left still has a record of its last result, so it is
+	// known, and removing it clears that record.
+	if deleted == 0 && stateRows == 0 {
 		known, err := sourceCounts(ctx, tx)
 		if err != nil {
 			return SourceRemoval{}, err
+		}
+		// A source with a committed result but no documents can be removed too, so it is
+		// one of the ids worth naming.
+		states, err := ListSourceStates(ctx, tx)
+		if err != nil {
+			return SourceRemoval{}, err
+		}
+		for _, state := range states {
+			if _, ok := known[state.SourceID]; !ok {
+				known[state.SourceID] = 0
+			}
 		}
 		return SourceRemoval{Known: known}, ErrSourceNotFound
 	}

@@ -88,7 +88,7 @@ eris stats --db ./output/eris.db --json
 
 ```text
 eris index [folder] [--db path] [--config file] [--rebuild] [--scoped] [--json] [--skip-embeddings]
-  [--fail-if-stale] [--source id=folder ...] [--progress]
+  [--fail-if-stale] [--source id[:type]=path ...] [--only id ...] [--attempt-id id] [--progress]
 eris query --q text
   [--db path] [--config file]
   [--mode hybrid|lexical|vector]
@@ -110,7 +110,7 @@ eris query --q text
   [--embedding-batch-size N]
   [--embedding-timeout dur] [--embedding-max-retries N]
   [--embedding-auth-header name] [--embedding-auth-scheme scheme] [--embedding-path path]
-eris stats [--db path] [--config file] [--json] [--fail-if-stale]
+eris stats [--db path] [--config file] [--json] [--fail-if-stale] [--source id]
 eris document --id documentId [--section N] [--db path] [--config file] [--json]
 eris --version
 ```
@@ -341,7 +341,7 @@ The indexer reads:
 - `metadata.json` produced by `confluence2md`
 - markdown files referenced by `metadata.pages[*].local_path`
 
-A folder of Markdown and text files with no `metadata.json` is read as a `files` source, described below.
+A folder of Markdown and text files with no `metadata.json` is read as a `folder` source, described below.
 
 ### Several sources in one index
 
@@ -356,14 +356,19 @@ or list them under `sources:` in the configuration file (see `config.example.yam
 - Document ids are prefixed with the source id (`engineering/<host>/<page id>`), so two sources can hold pages with the same key without colliding. The page's own key stays in `pageId`.
 - Several sources have no single folder to hold the database, so `--db` or `db.path` is required. With one source the default database stays inside its folder.
 - A source dropped from the list has its documents removed on the next run, and other sources are untouched.
-- `index --scoped` turns a run into a refresh of only the listed sources: it updates them and deletes what they no longer contain, and it never touches the documents of any other source in the index. Without it the listed sources replace the whole index, which is what removes a dropped source. `--scoped` cannot be combined with `--rebuild` or `--remove-source`, and it is refused when it would leave the index with vectors of two identities or with vectors for only some of its documents (a different embedding identity, embeddings skipped over an index that holds vectors, or embedding only the listed sources of an index that holds none), because vector and hybrid queries would then reject or under-serve the other sources; index every source or use `--rebuild` instead. Freshness is still tracked for the whole index, not per source: a scoped run that refreshes only files sources keeps the earlier crawl snapshot, but one that includes a Confluence source records a snapshot of just that source, so `--fail-if-stale` can report fresh while an unlisted Confluence source is behind. Refresh every Confluence source together until per-source freshness lands.
+- `index --scoped` turns a run into a refresh of only the listed sources: it updates them and deletes what they no longer contain, and it never touches the documents of any other source in the index. Without it the listed sources replace the whole index, which is what removes a dropped source. `--scoped` cannot be combined with `--rebuild` or `--remove-source`, and it is refused when it would leave the index with vectors of two identities or with vectors for only some of its documents (a different embedding identity, embeddings skipped over an index that holds vectors, or embedding only the listed sources of an index that holds none), because vector and hybrid queries would then reject or under-serve the other sources; index every source or use `--rebuild` instead. Freshness is tracked per source: every run stores each listed source's committed state (type, run id, attempt id, outcome, warnings, time), and the index-wide crawl summary below is computed from the crawl-bearing sources at read time, so a scoped run that refreshes one Confluence export no longer hides another that is behind. `--only <id>` (repeatable) selects configured sources by id and implies `--scoped`; it never falls back to the current directory, so an unknown id or a scoped run with no sources is an error.
 - `index --remove-source <id> --db <path>` removes one source's documents without reading any folder, so it works after the folder is gone. It deletes the documents with their chunks, vectors and full-text rows, and reports how many it removed. An id the index does not hold is an error that lists the ids it does, and a missing database is never created.
-- The stored crawl summary combines the sources conservatively: the latest crawl completion, so `--fail-if-stale` trips if any source's crawl finished after the run started, and a last-success time only when every source reported one. A `files` source has no crawl, so it takes no part in that summary.
-- An index written by an earlier version is refused with a message to rebuild it; there is no migration.
+- The stored crawl summary combines the sources conservatively: the latest crawl completion, so `--fail-if-stale` trips if any source's crawl finished after the run started, and a last-success time only when every source reported one. A `folder` source has no crawl, so it takes no part in that summary.
+- `eris stats --source <id>` prints one source's committed result (type, run id, attempt id, outcome, warnings, commit SHA) without touching the origin. It works for a source with no documents. `index --attempt-id <id>` records a caller-supplied attempt id; it defaults to the run id.
+- An index written by an earlier version (schema below 4) is refused with a message to rebuild it; there is no migration.
+
+### Source types
+
+A source has one of five types, set with `type:` in the configuration file or `--source id:type=path`: `file` (one file), `folder` (a folder of notes), `confluence2md` (crawler output, a folder with `metadata.json`), `confluence` (a direct crawl, `seeds:`) and `github` (`repository:` and `branch:`). Fields of another type are rejected. This build indexes `folder` and `confluence2md`; the others are refused with "cannot index yet". Without a type, a folder with `metadata.json` is `confluence2md`, a regular file is `file`, and anything else is `folder`; a source already in the index keeps its committed type, and naming a different one is an error unless you `--rebuild`.
 
 ### Plain folders of files
 
-A source can also be an ordinary folder of notes. The type is detected: a folder with a `metadata.json` is crawler output (`confluence`), and any other folder is `files`. Name it explicitly with `--source notes:files=./my-notes` or `type: files` in the configuration file.
+A source can also be an ordinary folder of notes. The type is detected: a folder with a `metadata.json` is crawler output (`confluence2md`), and any other folder is `folder`. Name it explicitly with `--source notes:folder=./my-notes` or `type: folder` in the configuration file.
 
 ```sh
 eris index --source wiki=./exports/wiki --source notes=./my-notes --db ./all.db
@@ -378,7 +383,7 @@ eris index --source wiki=./exports/wiki --source notes=./my-notes --db ./all.db
 
 #### Documents
 
-A `files` source also reads office documents. The text is extracted and indexed in place; nothing is converted to Markdown and the index schema is unchanged.
+A `folder` source also reads office documents. The text is extracted and indexed in place; nothing is converted to Markdown and the index schema is unchanged.
 
 | Format | Extension | Sections and breadcrumbs | Title |
 | --- | --- | --- | --- |

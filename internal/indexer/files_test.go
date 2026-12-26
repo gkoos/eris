@@ -24,7 +24,7 @@ func writeSourceFile(t *testing.T, root, rel, content string) string {
 func loadFilesSource(t *testing.T, root string) Corpus {
 	t.Helper()
 
-	corpus, err := LoadSource(Source{ID: "notes", Type: TypeFiles, Folder: root}, 0, 0)
+	corpus, err := LoadSource(Source{ID: "notes", Type: TypeFolder, Folder: root}, 0, 0)
 	if err != nil {
 		t.Fatalf("load files source: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestLoadFilesIdentifiesDocumentsByPath(t *testing.T) {
 	}
 
 	readme := corpus.Documents[0]
-	if readme.PageID != "README.md" || readme.LocalPath != "README.md" || readme.SourceID != "notes" || readme.SourceType != TypeFiles {
+	if readme.PageID != "README.md" || readme.LocalPath != "README.md" || readme.SourceID != "notes" || readme.SourceType != TypeFolder {
 		t.Fatalf("README identity = %+v", readme)
 	}
 	if readme.Title != "Project" {

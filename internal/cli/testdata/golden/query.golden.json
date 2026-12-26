@@ -44,7 +44,7 @@
       "section": "Golden Apple Page",
       "sectionIndex": 0,
       "sourceId": "default",
-      "sourceType": "confluence",
+      "sourceType": "confluence2md",
       "sourceUrl": "https://example.test/pages/1001",
       "spaceKey": "ENG",
       "title": "Golden Apple Page",

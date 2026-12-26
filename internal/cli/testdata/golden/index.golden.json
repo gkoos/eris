@@ -20,7 +20,7 @@
         "chunks": 1,
         "documents": 1,
         "id": "default",
-        "type": "confluence"
+        "type": "confluence2md"
       }
     ],
     "vectorCapability": "lexical",
@@ -49,12 +49,16 @@
   "schemaVersion": "2",
   "sources": [
     {
+      "attemptId": "\u003cattempt-id\u003e",
       "checkedFiles": 1,
+      "completedAt": "\u003ccompleted-at\u003e",
       "folder": "\u003cinput-folder\u003e",
       "id": "default",
       "metadataPath": "\u003cmetadata-path\u003e",
+      "outcome": "success",
       "pageCount": 1,
-      "type": "confluence"
+      "type": "confluence2md",
+      "warnings": []
     }
   ],
   "status": "phase4-ready"

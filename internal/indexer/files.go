@@ -232,6 +232,8 @@ func loadFiles(ctx context.Context, source Source, chunkSize int, overlap int, o
 		case errors.Is(err, local.ErrNotRegular):
 			skips.add(extract.ReasonNotText)
 			continue
+		case ctx.Err() != nil:
+			return Corpus{}, ctx.Err()
 		case err != nil:
 			skips.add(extract.ReasonUnreadable)
 			retained = append(retained, source.ID+"/"+file.RelPath)
@@ -343,6 +345,8 @@ func loadExtracted(ctx context.Context, root *local.Root, source Source, file so
 		return DocumentInput{}, extractedOutcome{reason: extract.ReasonTooLarge}, nil
 	case errors.Is(err, local.ErrNotRegular):
 		return DocumentInput{}, extractedOutcome{reason: extract.ReasonNotText}, nil
+	case ctx.Err() != nil:
+		return DocumentInput{}, extractedOutcome{}, ctx.Err()
 	case err != nil:
 		return DocumentInput{}, extractedOutcome{reason: extract.ReasonUnreadable}, nil
 	}

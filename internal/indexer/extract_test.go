@@ -208,6 +208,28 @@ func TestLoadFilesRetainsAFileThatVanishesBeforeItIsOpened(t *testing.T) {
 	}
 }
 
+func TestLoadFilesStillAbortsWhenCancelledWhileOpeningTheLastFile(t *testing.T) {
+	registerStub(t, 1<<20)
+	root := t.TempDir()
+	writeSourceFile(t, root, "only.stub", "Page 1|words")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cancelAndVanish := func(string, string) bool {
+		cancel()
+		if err := os.Remove(filepath.Join(root, "only.stub")); err != nil {
+			t.Error(err)
+		}
+
+		return false
+	}
+
+	_, err := LoadSourceWith(ctx, Source{ID: "docs", Type: TypeFolder, Folder: root}, 0, 0, LoadOptions{Unchanged: cancelAndVanish})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled instead of an unreadable file", err)
+	}
+}
+
 func TestLoadFilesFailsWhenNothingIsReadableAndNothingIsRetained(t *testing.T) {
 	registerStub(t, 1<<20)
 	root := t.TempDir()

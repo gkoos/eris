@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -161,21 +160,27 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		})
 	}
 
+	// A rebuild builds its replacement beside the live index and swaps it in once every
+	// source has been read and published, so a failure leaves the live index as it was.
+	// The exclusive lock means a staged file already there is the leftover of a crashed run.
+	workPath := dbPath
+	published := false
 	if req.Rebuild {
-		// The WAL and shared-memory sidecars belong to the file being replaced. db.Open
-		// derives its path with filepath.Abs, so the rebuild removes that same file.
-		target, err := filepath.Abs(dbPath)
+		workPath, err = db.StagedPath(dbPath)
 		if err != nil {
 			return nil, fmt.Errorf("index rebuild failed to resolve db path: %w", err)
 		}
-		for _, path := range []string{target, target + "-wal", target + "-shm"} {
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				return nil, fmt.Errorf("index rebuild failed to recreate db file: %w", err)
-			}
+		if err := db.RemoveDatabaseFiles(workPath); err != nil {
+			return nil, fmt.Errorf("index rebuild failed to clear a leftover replacement: %w", err)
 		}
+		defer func() {
+			if !published {
+				_ = db.RemoveDatabaseFiles(workPath)
+			}
+		}()
 	}
 
-	database, err := db.Open(dbPath)
+	database, err := db.Open(workPath)
 	if err != nil {
 		return nil, fmt.Errorf("index db init failed: %w", err)
 	}
@@ -375,6 +380,14 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		emit(ProgressEvent{Event: "document", SourceID: doc.SourceID, DocumentID: doc.ID, Status: status, Done: i + 1, Total: len(documents)})
 	}
 
+	if req.Rebuild && len(retainedIDs) > 0 {
+		// The replacement starts empty, so what the live index holds for an item that could
+		// not be read this time is carried over, as a refresh would have kept it.
+		if _, err := db.CopyRetainedDocuments(ctx, database, dbPath, retainedIDs, embeddingName); err != nil {
+			return nil, fmt.Errorf("index rebuild could not keep unreadable items: %w", err)
+		}
+	}
+
 	var retainedVectors []db.EmbeddingRecord
 	if embProvider.Caps().Enabled() && len(retainedIDs) > 0 {
 		// Retained documents were not re-read, so the loop above never embedded them. Embed
@@ -486,6 +499,16 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	if req.Rebuild {
+		if err := database.Close(); err != nil {
+			return nil, fmt.Errorf("index rebuild failed to close the replacement: %w", err)
+		}
+		if err := db.ReplaceDatabase(dbPath, workPath); err != nil {
+			return nil, fmt.Errorf("index rebuild failed to switch to the replacement: %w", err)
+		}
+		published = true
 	}
 
 	emit(ProgressEvent{Event: "finished", Done: len(documents), Total: len(documents), Summary: &ProgressSummary{

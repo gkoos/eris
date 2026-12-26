@@ -1,0 +1,98 @@
+package db
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestCopyRetainedDocumentsCarriesOnlyTheNamedDocumentsAndVectors(t *testing.T) {
+	ctx := context.Background()
+	livePath := filepath.Join(t.TempDir(), "live.db")
+	live, err := Open(livePath)
+	if err != nil {
+		t.Fatalf("open live: %v", err)
+	}
+	if err := Migrate(ctx, live); err != nil {
+		t.Fatalf("migrate live: %v", err)
+	}
+	for _, text := range []string{"kept", "dropped"} {
+		doc, chunks := documentWithSections("docs/"+text+".md", "docs", text)
+		if _, _, err := UpsertDocumentWithChunks(ctx, live, doc, chunks, ""); err != nil {
+			t.Fatalf("insert %s: %v", text, err)
+		}
+		for _, name := range []string{"stub:a", "stub:b"} {
+			if _, err := UpsertEmbeddings(ctx, live, []EmbeddingRecord{{ChunkID: chunks[0].ID, Name: name, Dimension: 1, Vector: []float32{1}}}); err != nil {
+				t.Fatalf("embed %s: %v", text, err)
+			}
+		}
+	}
+	if err := live.Close(); err != nil {
+		t.Fatalf("close live: %v", err)
+	}
+
+	staged := newTestDatabase(t)
+	copied, err := CopyRetainedDocuments(ctx, staged, livePath, []string{"docs/kept.md", "docs/new.md"}, "stub:a")
+	if err != nil || copied != 1 {
+		t.Fatalf("copied = %d, %v, want only the document the live index holds", copied, err)
+	}
+
+	var documents, sections, chunks, fts, vectors int
+	if err := staged.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM documents), (SELECT COUNT(*) FROM sections), (SELECT COUNT(*) FROM chunks),
+		(SELECT COUNT(*) FROM chunks_fts), (SELECT COUNT(*) FROM embeddings WHERE name = 'stub:a')`).Scan(&documents, &sections, &chunks, &fts, &vectors); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if documents != 1 || sections != 1 || chunks != 1 || fts != 1 || vectors != 1 {
+		t.Fatalf("documents=%d sections=%d chunks=%d fts=%d vectors=%d, want one of each", documents, sections, chunks, fts, vectors)
+	}
+	var other int
+	if err := staged.QueryRowContext(ctx, `SELECT COUNT(*) FROM embeddings WHERE name <> 'stub:a'`).Scan(&other); err != nil || other != 0 {
+		t.Fatalf("vectors of another identity = %d, %v, want none carried", other, err)
+	}
+}
+
+func TestCopyRetainedDocumentsCopiesNothingFromAMissingOrForeignIndex(t *testing.T) {
+	ctx := context.Background()
+	staged := newTestDatabase(t)
+
+	if copied, err := CopyRetainedDocuments(ctx, staged, filepath.Join(t.TempDir(), "missing.db"), []string{"a"}, ""); err != nil || copied != 0 {
+		t.Fatalf("missing live index: copied = %d, %v, want none", copied, err)
+	}
+
+	foreign := filepath.Join(t.TempDir(), "foreign.db")
+	if err := os.WriteFile(foreign, []byte("not sqlite"), 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if copied, err := CopyRetainedDocuments(ctx, staged, foreign, []string{"a"}, ""); err != nil || copied != 0 {
+		t.Fatalf("unreadable live index: copied = %d, %v, want none", copied, err)
+	}
+}
+
+func TestReplaceDatabaseSwapsFilesAndRemovesStaleSidecars(t *testing.T) {
+	dir := t.TempDir()
+	live, staged := filepath.Join(dir, "index.db"), filepath.Join(dir, "index.db.rebuild")
+	for path, content := range map[string]string{staged: "new"} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	for _, name := range []string{live, live + "-wal", live + "-shm"} {
+		if err := os.WriteFile(name, []byte("old"), 0o644); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+
+	if err := ReplaceDatabase(live, staged); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if got, err := os.ReadFile(live); err != nil || string(got) != "new" {
+		t.Fatalf("live = %q, %v, want the staged content", got, err)
+	}
+	for _, name := range []string{staged, live + "-wal", live + "-shm"} {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Fatalf("%s should be gone: %v", name, err)
+		}
+	}
+}

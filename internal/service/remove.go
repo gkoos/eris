@@ -57,6 +57,10 @@ func RemoveSource(ctx context.Context, dbPath string, sourceID string) (*RemoveS
 	}
 	defer func() { _ = writer.Release() }()
 
+	if stagedRebuildExists(dbPath) {
+		return nil, fmt.Errorf("a rebuild is staged for %s; publish or discard it before removing a source", dbPath)
+	}
+
 	database, err := db.Open(dbPath)
 	if err != nil {
 		return nil, db.WrapBusy(err)

@@ -43,11 +43,17 @@ func TestDocumentCommandReturnsDocumentsAndSections(t *testing.T) {
 	if doc["title"] != "Golden Apple Page" || doc["content"] == "" || len(sections) == 0 {
 		t.Fatalf("document = %+v, want the page with content and sections", doc)
 	}
+	if doc["revision"] != "2026-02-10T10:00:00Z" {
+		t.Fatalf("document revision = %v, want the recorded modification time", doc["revision"])
+	}
 
 	payload = run("--id", "docs/1001", "--section", "0")
 	section, _ := payload["section"].(map[string]any)
 	if section["text"] == "" || section["index"] != float64(0) {
 		t.Fatalf("section = %+v, want section 0 with text", section)
+	}
+	if inner, _ := section["document"].(map[string]any); inner["revision"] != "2026-02-10T10:00:00Z" {
+		t.Fatalf("section document revision = %v, want the recorded modification time", section["document"])
 	}
 
 	_ = captureStderr(t, func() {

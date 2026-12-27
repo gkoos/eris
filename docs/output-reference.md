@@ -253,9 +253,10 @@ Result object fields:
 - `localPath`
 - `spaceKey`
 - `sourceId`: the source the page came from; `documentId` is this id and the page key joined with a slash
-- `sourceType`: the type of that source, `confluence` or `files`. A `files` document has an empty `spaceKey` and `sourceUrl`, and its `localPath` is the path below the source folder
+- `sourceType`: the type of that source: `file`, `folder`, `confluence2md`, `confluence` or `github`. A local document's `localPath` is its path below the source folder (a `file` source's is the file name); a remote document has an empty `localPath` and carries `sourceUrl` instead
 - `sourceUrl`
 - optional `canonicalUrl` when the crawler recorded one; it is the link to open and is never reconstructed from `sourceUrl`
+- optional `revision`: the source-native revision the document was indexed at — a GitHub blob id, otherwise the page version, otherwise the modification time; absent when the source reported none
 - `chunkText`
 - optional `baseChunkText` when context expansion is applied
 - `chunkIndex`
@@ -367,7 +368,8 @@ Top-level fields:
 - `document` without `--section`, or `section` with it
 
 `document` fields: `documentId`, `pageId`, `title`, `sourceId`, `sourceType`, optional
-`spaceKey`, `localPath`, optional `sourceUrl`, optional `canonicalUrl`, optional `metadata`
+`spaceKey`, `localPath`, optional `sourceUrl`, optional `canonicalUrl`, optional `revision`,
+optional `metadata`
 (see [Document metadata](#document-metadata)), `content` (the page text before chunking),
 `chars`, and `sections` (array of `index`, optional `breadcrumb`, `chars`).
 

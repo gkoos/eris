@@ -144,7 +144,7 @@ CREATE INDEX IF NOT EXISTS idx_chunks_document_section ON chunks(document_id, se
 // paired with scanCandidate, so the two stay in step.
 const candidateColumns = `c.id, c.document_id, d.page_id, d.title, d.local_path, d.space_key, d.source_url,
 d.last_modified_at, c.text, c.chunk_index, d.host, d.canonical_url, d.depth, d.is_seed, d.created_by_name,
-d.modified_by_name, d.link_in, d.attachment_count, d.comment_count, d.source_id, d.source_type,
+d.modified_by_name, d.link_in, d.attachment_count, d.comment_count, d.source_id, d.source_type, d.blob_sha,
 d.created_at, d.crawled_at, d.version, d.parent_id, d.link_out, c.section, c.section_index`
 
 // documentColumns lists the writable crawler metadata columns of a document row, in
@@ -379,9 +379,11 @@ type Candidate struct {
 	LinkIn         int
 	Attachments    int
 	Comments       int
-	// SourceID and SourceType name the source the document came from.
+	// SourceID and SourceType name the source the document came from. BlobSHA is the blob
+	// id a github document was read at, the revision it is identified by.
 	SourceID   string
 	SourceType string
+	BlobSHA    string
 	CreatedAt  string
 	CrawledAt  string
 	Version    int
@@ -1877,7 +1879,7 @@ func scanCandidate(row rowScanner, extra ...any) (Candidate, error) {
 		&c.ChunkID, &c.DocumentID, &c.PageID, &c.Title, &c.LocalPath, &c.SpaceKey, &c.SourceURL,
 		&c.LastModifiedAt, &c.ChunkText, &c.ChunkIndex, &c.Host, &c.CanonicalURL, &c.Depth, &isSeed,
 		&c.CreatedByName, &c.ModifiedByName, &c.LinkIn, &c.Attachments, &c.Comments,
-		&c.SourceID, &c.SourceType,
+		&c.SourceID, &c.SourceType, &c.BlobSHA,
 		&c.CreatedAt, &c.CrawledAt, &c.Version, &c.ParentID, &c.LinkOut, &c.Section, &c.SectionIndex,
 	}
 	dest = append(dest, extra...)

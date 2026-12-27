@@ -52,6 +52,9 @@ func TestGetDocumentReturnsContentSectionsAndMetadata(t *testing.T) {
 	if doc.ID != "docs/1" || doc.Title != "Café" || doc.Metadata.Version != 4 || doc.Metadata.ParentID != "0" {
 		t.Fatalf("document info = %+v", doc.DocumentInfo)
 	}
+	if doc.Revision != "4" {
+		t.Fatalf("revision = %q, want the page version 4", doc.Revision)
+	}
 	if doc.Chars != 21 {
 		t.Fatalf("chars = %d, want 21 code points", doc.Chars)
 	}
@@ -70,6 +73,9 @@ func TestGetSectionReturnsOneWholeSection(t *testing.T) {
 	}
 	if section.Text != "# Größe\n\nnaïve" || section.Chars != 14 || section.Breadcrumb != "Größe" || section.Document.ID != "docs/1" {
 		t.Fatalf("section = %+v", section)
+	}
+	if section.Document.Revision != "4" {
+		t.Fatalf("section document revision = %q, want 4", section.Document.Revision)
 	}
 }
 

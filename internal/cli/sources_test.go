@@ -116,6 +116,23 @@ func TestReindexHintNamesTheSources(t *testing.T) {
 	}
 }
 
+func TestReindexHintRepeatsAFlagPerConfluenceSeed(t *testing.T) {
+	sources := []indexer.Source{{
+		ID: "wiki", Type: indexer.TypeConfluence,
+		Seeds: []string{
+			"https://t.atlassian.net/wiki/spaces/S/pages/1/One",
+			"https://t.atlassian.net/wiki/spaces/S/pages/2/Two",
+		},
+	}}
+
+	got := reindexHint(sources, "idx.db", "")
+	want := "eris index --source wiki:confluence=https://t.atlassian.net/wiki/spaces/S/pages/1/One " +
+		"--source wiki:confluence=https://t.atlassian.net/wiki/spaces/S/pages/2/Two --db idx.db"
+	if got != want {
+		t.Fatalf("hint = %q, want %q", got, want)
+	}
+}
+
 func TestIndexHintKeepsAScopedRunScopedAndAsksForACrawl(t *testing.T) {
 	sources := []indexer.Source{{ID: "a", Folder: "one"}}
 	base := reindexHint(sources, "idx.db", "")

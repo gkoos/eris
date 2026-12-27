@@ -11,17 +11,11 @@ import (
 	"github.com/gkoos/eris/internal/indexer"
 )
 
-func TestIndexRefusesTypesThisBuildCannotIndex(t *testing.T) {
-	sources := map[string]indexer.Source{
-		indexer.TypeConfluence: {ID: "x", Type: indexer.TypeConfluence, Seeds: []string{"https://e.test"}},
-	}
-	for kind, source := range sources {
-		t.Run(kind, func(t *testing.T) {
-			_, err := Index(context.Background(), IndexRequest{Sources: []indexer.Source{source}, DBPath: filepath.Join(t.TempDir(), "i.db")})
-			if err == nil || !strings.Contains(err.Error(), "cannot index yet") {
-				t.Fatalf("err = %v, want the unindexable-type refusal", err)
-			}
-		})
+func TestIndexKnowsEverySourceType(t *testing.T) {
+	for _, kind := range []string{indexer.TypeFile, indexer.TypeFolder, indexer.TypeConfluence2md, indexer.TypeConfluence, indexer.TypeGitHub} {
+		if !indexer.IsIndexableType(kind) {
+			t.Fatalf("type %q must be indexable", kind)
+		}
 	}
 }
 

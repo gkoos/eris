@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gkoos/eris-connectors/confluence"
 	"github.com/gkoos/eris-connectors/github"
 	"github.com/gkoos/eris/internal/db"
 	"github.com/gkoos/eris/internal/embedding"
@@ -45,6 +46,10 @@ type IndexRequest struct {
 	// GitHub overrides the client github sources read through. Tests inject one pointed at a
 	// test server here; command paths leave it nil and build one from the environment.
 	GitHub *github.Client
+	// Confluence overrides the clients confluence sources read through. Tests inject clients
+	// pointed at a test server here; command paths leave it nil and resolve credentials from
+	// the environment.
+	Confluence *confluence.ClientSet
 }
 
 // SourceResult is what one source contributed to an index run.
@@ -73,6 +78,17 @@ type SourceResult struct {
 	// Repository and Branch identify a github source; both are empty for every other type.
 	Repository string
 	Branch     string
+	// Seeds are the crawl seeds of a confluence source.
+	Seeds []string
+	// Incomplete reports that a direct Confluence crawl did not finish discovery.
+	Incomplete bool
+	// IncompleteReasons names each discovery step that did not finish.
+	IncompleteReasons []string
+	// RetainedPages counts pages that keep their earlier index because an incomplete crawl
+	// did not reach them.
+	RetainedPages int
+	// CrawlWarnings lists problems of pages that were still indexed.
+	CrawlWarnings []string
 	// AttemptID, CompletedAt, Outcome and Warnings are the result committed for this source
 	// by the run, read back from what was stored.
 	AttemptID   string
@@ -192,6 +208,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			CheckedFiles: summary.MarkdownChecked,
 			Repository:   source.Repository,
 			Branch:       source.Branch,
+			Seeds:        source.Seeds,
 		})
 	}
 
@@ -291,6 +308,13 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			}
 			sourceOptions.GitHub = githubLoad
 		}
+		if source.Type == indexer.TypeConfluence {
+			load, err := confluenceLoadFor(ctx, source, dbPath, req.Confluence, req.Progress)
+			if err != nil {
+				return nil, fmt.Errorf("index ingestion failed for source %q: %w", source.ID, err)
+			}
+			sourceOptions.Confluence = load
+		}
 
 		corpus, err := indexer.LoadSourceWith(ctx, source, indexer.DefaultChunkSize, indexer.DefaultChunkOverlap, sourceOptions)
 		if err != nil {
@@ -298,7 +322,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		}
 		documents = append(documents, corpus.Documents...)
 
-		if source.Type == indexer.TypeConfluence2md {
+		if source.Type == indexer.TypeConfluence2md || source.Type == indexer.TypeConfluence {
 			crawl := corpus.Crawl
 			crawls[i] = &crawl
 		}
@@ -309,9 +333,16 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		sourceResults[i].SkippedFiles = corpus.Skipped
 		sourceResults[i].SkipReasons = corpus.SkipReasons
 		sourceResults[i].PartialDocuments = corpus.Partial
-		sourceResults[i].UnreadableFiles = len(corpus.Retained)
+		if indexer.IsLocalType(source.Type) {
+			sourceResults[i].UnreadableFiles = len(corpus.Retained)
+		} else {
+			sourceResults[i].RetainedPages = len(corpus.Retained)
+		}
 		sourceResults[i].FailedFiles = corpus.Failed
 		sourceResults[i].CommitSHA = corpus.CommitSHA
+		sourceResults[i].Incomplete = corpus.Incomplete
+		sourceResults[i].IncompleteReasons = corpus.IncompleteReasons
+		sourceResults[i].CrawlWarnings = corpus.Warnings
 		if corpus.Checked > 0 {
 			sourceResults[i].CheckedFiles = corpus.Checked
 		}
@@ -675,13 +706,24 @@ func committedState(source indexer.Source, result SourceResult, crawl *indexer.C
 	if result.FailedFiles > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d items could not be read and were removed from the index", result.FailedFiles))
 	}
+	if result.Incomplete {
+		reason := "discovery was incomplete"
+		if len(result.IncompleteReasons) > 0 {
+			reason += ": " + strings.Join(result.IncompleteReasons, "; ")
+		}
+		if result.RetainedPages > 0 {
+			reason += fmt.Sprintf("; %d pages that were not reached keep their earlier index", result.RetainedPages)
+		}
+		warnings = append(warnings, reason)
+	}
+	warnings = append(warnings, result.CrawlWarnings...)
 	for _, partial := range result.PartialDocuments {
 		warnings = append(warnings, fmt.Sprintf("%s was indexed in part (%s)", partial.Path, partial.Reason))
 	}
 
 	failed := result.UnreadableFiles > 0
 	if !indexer.IsLocalType(source.Type) {
-		failed = result.FailedFiles > 0
+		failed = result.FailedFiles > 0 || result.Incomplete
 	}
 
 	state := db.SourceState{
@@ -756,6 +798,62 @@ func hasGitHubSource(sources []indexer.Source) bool {
 	}
 
 	return false
+}
+
+const (
+	confluenceRetryAttempts  = 3
+	confluenceRetryBackoffMS = 500
+	confluenceRateLimitRPM   = 60000
+)
+
+// confluenceLoadFor builds what a direct Confluence source is read with. A caller-injected
+// client set is used as it is; otherwise the clients are resolved from the seeds with the
+// credentials in the environment, which never come from the shared configuration. The crawl
+// reuses the index's stored text through the document hashes, so no crawl state is kept.
+func confluenceLoadFor(ctx context.Context, source indexer.Source, dbPath string, injected *confluence.ClientSet, progress func(ProgressEvent)) (*indexer.ConfluenceLoad, error) {
+	clients := injected
+	if clients == nil {
+		resolved, err := confluence.ResolveAuth(ctx, confluence.AuthOptions{
+			Seeds:        source.Seeds,
+			Username:     os.Getenv("CONFLUENCE_USERNAME"),
+			Token:        os.Getenv("CONFLUENCE_TOKEN"),
+			AuthMode:     os.Getenv("CONFLUENCE_AUTH_MODE"),
+			CloudID:      os.Getenv("CONFLUENCE_CLOUD_ID"),
+			Retry:        confluence.RetryConfig{MaxAttempts: confluenceRetryAttempts, InitialBackoffMS: confluenceRetryBackoffMS},
+			RateLimitRPM: confluenceRateLimitRPM,
+			Concurrency:  indexer.DefaultConfluenceConcurrency,
+		})
+		if err != nil {
+			return nil, err
+		}
+		clients = resolved.Clients()
+	}
+
+	load := &indexer.ConfluenceLoad{
+		Clients:        clients,
+		MaxDepth:       indexer.DefaultConfluenceMaxDepth,
+		Concurrency:    indexer.DefaultConfluenceConcurrency,
+		QueueSize:      indexer.DefaultConfluenceQueueSize,
+		FollowChildren: indexer.DefaultConfluenceFollowChildren,
+		Indexed: func() ([]string, error) {
+			return db.LiveDocumentIDsUnder(ctx, dbPath, source.ID, []string{"."})
+		},
+	}
+	if progress != nil {
+		sourceID := source.ID
+		load.OnEvent = func(event confluence.Event) {
+			progress(ProgressEvent{
+				Event:      "crawl",
+				Kind:       event.Kind,
+				SourceID:   sourceID,
+				DocumentID: sourceID + "/" + confluence.PageKey(event.Host, event.PageID),
+				Status:     event.Status,
+				Message:    event.Message,
+			})
+		}
+	}
+
+	return load, nil
 }
 
 // resolveCommittedTypes gives each source without a type the one the index already holds

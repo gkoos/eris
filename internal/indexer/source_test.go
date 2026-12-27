@@ -52,28 +52,58 @@ func TestParseSourceSpecReadsAGitHubSource(t *testing.T) {
 	}
 }
 
+func TestParseSourceSpecReadsAConfluenceSource(t *testing.T) {
+	source, err := ParseSourceSpec(" corp : confluence = https://tenant.atlassian.net/wiki/spaces/DOCS/pages/123 ")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if source.ID != "corp" || source.Type != TypeConfluence || len(source.Seeds) != 1 ||
+		source.Seeds[0] != "https://tenant.atlassian.net/wiki/spaces/DOCS/pages/123" {
+		t.Fatalf("source = %+v, want one confluence seed", source)
+	}
+	if source.Folder != "" {
+		t.Fatalf("folder = %q, a confluence source has no local path", source.Folder)
+	}
+
+	if _, err := ParseSourceSpec("corp:confluence="); err == nil || !strings.Contains(err.Error(), "id:confluence=<seed URL>") {
+		t.Fatalf("err = %v, want the expected form named", err)
+	}
+}
+
+func TestNormalizeSourcesTrimsConfluenceSeeds(t *testing.T) {
+	sources, err := NormalizeSources([]Source{{ID: "a", Type: TypeConfluence, Seeds: []string{"  https://t.atlassian.net/wiki/spaces/S/pages/1  ", " "}}})
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if len(sources[0].Seeds) != 1 || sources[0].Seeds[0] != "https://t.atlassian.net/wiki/spaces/S/pages/1" {
+		t.Fatalf("seeds = %q, want the trimmed seed only", sources[0].Seeds)
+	}
+}
+
 func TestNormalizeSourcesRejectsBadInput(t *testing.T) {
 	cases := map[string]struct {
 		sources []Source
 		want    string
 	}{
-		"empty list":                {nil, "at least one source"},
-		"missing id":                {[]Source{{Folder: "x"}}, "no id"},
-		"slash in id":               {[]Source{{ID: "a/b", Folder: "x"}}, "may only use"},
-		"equals in id":              {[]Source{{ID: "a=b", Folder: "x"}}, "may only use"},
-		"leading dash":              {[]Source{{ID: "-a", Folder: "x"}}, "may only use"},
-		"too long":                  {[]Source{{ID: strings.Repeat("a", 65), Folder: "x"}}, "longer than"},
-		"duplicate id":              {[]Source{{ID: "a", Folder: "x"}, {ID: "a", Folder: "y"}}, "more than once"},
-		"unknown type":              {[]Source{{ID: "a", Type: "sharepoint", Folder: "x"}}, "unsupported type"},
-		"old files name":            {[]Source{{ID: "a", Type: "files", Folder: "x"}}, "unsupported type"},
-		"missing folder":            {[]Source{{ID: "a"}}, "no type and no path"},
-		"local type without a path": {[]Source{{ID: "a", Type: TypeFolder}}, "no path"},
-		"folder with a repository":  {[]Source{{ID: "a", Type: TypeFolder, Folder: "x", Repository: "o/r"}}, "no repository or branch"},
-		"folder with seeds":         {[]Source{{ID: "a", Type: TypeFolder, Folder: "x", Seeds: []string{"https://x"}}}, "no crawl seeds"},
-		"github with a path":        {[]Source{{ID: "a", Type: TypeGitHub, Folder: "x", Repository: "o/r", Branch: "main"}}, "no local path"},
-		"github without a branch":   {[]Source{{ID: "a", Type: TypeGitHub, Repository: "o/r"}}, "repository and a branch"},
-		"confluence without seeds":  {[]Source{{ID: "a", Type: TypeConfluence}}, "at least one crawl seed"},
-		"confluence with a branch":  {[]Source{{ID: "a", Type: TypeConfluence, Branch: "main", Seeds: []string{"https://x"}}}, "no repository or branch"},
+		"empty list":                 {nil, "at least one source"},
+		"missing id":                 {[]Source{{Folder: "x"}}, "no id"},
+		"slash in id":                {[]Source{{ID: "a/b", Folder: "x"}}, "may only use"},
+		"equals in id":               {[]Source{{ID: "a=b", Folder: "x"}}, "may only use"},
+		"leading dash":               {[]Source{{ID: "-a", Folder: "x"}}, "may only use"},
+		"too long":                   {[]Source{{ID: strings.Repeat("a", 65), Folder: "x"}}, "longer than"},
+		"duplicate id":               {[]Source{{ID: "a", Folder: "x"}, {ID: "a", Folder: "y"}}, "more than once"},
+		"unknown type":               {[]Source{{ID: "a", Type: "sharepoint", Folder: "x"}}, "unsupported type"},
+		"old files name":             {[]Source{{ID: "a", Type: "files", Folder: "x"}}, "unsupported type"},
+		"missing folder":             {[]Source{{ID: "a"}}, "no type and no path"},
+		"local type without a path":  {[]Source{{ID: "a", Type: TypeFolder}}, "no path"},
+		"folder with a repository":   {[]Source{{ID: "a", Type: TypeFolder, Folder: "x", Repository: "o/r"}}, "no repository or branch"},
+		"folder with seeds":          {[]Source{{ID: "a", Type: TypeFolder, Folder: "x", Seeds: []string{"https://x"}}}, "no crawl seeds"},
+		"github with a path":         {[]Source{{ID: "a", Type: TypeGitHub, Folder: "x", Repository: "o/r", Branch: "main"}}, "no local path"},
+		"github without a branch":    {[]Source{{ID: "a", Type: TypeGitHub, Repository: "o/r"}}, "repository and a branch"},
+		"confluence without seeds":   {[]Source{{ID: "a", Type: TypeConfluence}}, "at least one crawl seed"},
+		"confluence with a branch":   {[]Source{{ID: "a", Type: TypeConfluence, Branch: "main", Seeds: []string{"https://x"}}}, "no repository or branch"},
+		"confluence with a bad seed": {[]Source{{ID: "a", Type: TypeConfluence, Seeds: []string{"not a url"}}}, "not a valid URL"},
+		"confluence with no host":    {[]Source{{ID: "a", Type: TypeConfluence, Seeds: []string{"https://"}}}, "not a valid URL"},
 	}
 
 	for name, tc := range cases {

@@ -191,15 +191,15 @@ func skipReasonOf(reason acquire.SkipReason) extract.Reason {
 }
 
 // PreflightSource checks a source with the preflight that fits its type. The paths in exclude
-// are never read as documents. A github source has no local root to check: its repository and
-// branch are validated with the source, and the tree is read when the source is loaded.
+// are never read as documents. A github or confluence source has no local root to check: its
+// configuration is validated with the source, and its origin is read when the source is loaded.
 func PreflightSource(source Source, exclude []string) (*PreflightSummary, error) {
 	switch source.Type {
 	case TypeFile:
 		return PreflightFile(source.Folder, exclude...)
 	case TypeFolder:
 		return PreflightFiles(source.Folder, exclude...)
-	case TypeGitHub:
+	case TypeGitHub, TypeConfluence:
 		return &PreflightSummary{}, nil
 	}
 

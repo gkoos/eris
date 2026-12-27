@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/gkoos/eris-connectors/compare/v1.3.0...v1.4.0) (2026-12-27)
+
+
+### Features
+
+* **confluence:** add the shared ADF renderer and failure classification ([#11](https://github.com/gkoos/eris-connectors/issues/11)) ([6f7a410](https://github.com/gkoos/eris-connectors/commit/6f7a41073c5d0df8ed446005011e4c4328ae3267))
+
 ## [1.3.0](https://github.com/gkoos/eris-connectors/compare/v1.2.0...v1.3.0) (2026-12-26)
 
 

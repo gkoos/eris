@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.11.0](https://github.com/gkoos/eris/compare/v1.10.0...v1.11.0) (2026-12-27)
+
+
+### Features
+
+* add a staged rebuild CLI that fills one replacement per source ([#108](https://github.com/gkoos/eris/issues/108)) ([a0c2ff8](https://github.com/gkoos/eris/commit/a0c2ff8bc22b4ed0f9cace20dc59f972040783a7))
+
 ## [1.10.0](https://github.com/gkoos/eris/compare/v1.9.0...v1.10.0) (2026-12-27)
 
 

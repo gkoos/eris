@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.9.0](https://github.com/gkoos/eris/compare/v1.8.0...v1.9.0) (2026-12-27)
+
+
+### Features
+
+* index a Confluence site directly ([#103](https://github.com/gkoos/eris/issues/103)) ([d4226c9](https://github.com/gkoos/eris/commit/d4226c9944a61fa47fdf1c44f55d22efc9df4586))
+* index a GitHub repository branch ([#101](https://github.com/gkoos/eris/issues/101)) ([a4bc6c3](https://github.com/gkoos/eris/commit/a4bc6c3b5bc028ac03c3ec5eb561f190f76d2267))
+
 ## [1.8.0](https://github.com/gkoos/eris/compare/v1.7.0...v1.8.0) (2026-12-26)
 
 

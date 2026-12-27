@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gkoos/eris/internal/db"
 	"github.com/gkoos/eris/internal/embedding/embeddingtest"
@@ -91,6 +92,77 @@ func TestConfluenceFirstScanIndexesPagesAndMetadata(t *testing.T) {
 	state := sourceStateOf(t, dbPath, "conf")
 	if state.Type != indexer.TypeConfluence || state.Crawl == nil || state.Crawl.Mode != "direct" || state.Crawl.SeedCount != 1 {
 		t.Fatalf("state = %+v, want direct crawl info", state)
+	}
+}
+
+func TestConfluencePagesKeepTheirOwnSpaceKey(t *testing.T) {
+	api := newFakeConfluence(t)
+	api.setPage(1001, "Docs Root", confLinkADF("Ops page ", 1002))
+	api.pages[1001].spaceID = "10"
+	api.setPage(1002, "Ops Page", confADF("Ops page body."))
+	api.pages[1002].spaceID = "20"
+	api.spaces["10"] = "DOCS"
+	api.spaces["20"] = "OPS"
+
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	sources := confluenceSource("conf", api.seedURL(1001))
+	if _, err := indexConfluence(t, api, sources, dbPath, nil); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	host := strings.TrimPrefix(api.server.URL, "http://")
+	if got := readConfluenceDocument(t, dbPath, "conf/"+host+"/1001").SpaceKey; got != "DOCS" {
+		t.Fatalf("seed page space = %q, want DOCS", got)
+	}
+	if got := readConfluenceDocument(t, dbPath, "conf/"+host+"/1002").SpaceKey; got != "OPS" {
+		t.Fatalf("cross-space page space = %q, want OPS", got)
+	}
+}
+
+func TestConfluenceUnchangedRescanSkipsWrites(t *testing.T) {
+	api := newFakeConfluence(t)
+	api.setPage(1001, "Root", confLinkADF("Child ", 1002))
+	api.setPage(1002, "Child", confADF("Child body that does not change."))
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	sources := confluenceSource("conf", api.seedURL(1001))
+	if _, err := indexConfluence(t, api, sources, dbPath, nil); err != nil {
+		t.Fatalf("first index: %v", err)
+	}
+	host := strings.TrimPrefix(api.server.URL, "http://")
+	before := readConfluenceDocument(t, dbPath, "conf/"+host+"/1001").CrawledAt
+
+	// A later crawl stamps a new crawl time on every page.
+	time.Sleep(1100 * time.Millisecond)
+	second, err := indexConfluence(t, api, sources, dbPath, nil)
+	if err != nil {
+		t.Fatalf("second index: %v", err)
+	}
+	if second.Inserted != 0 || second.Updated != 0 || second.MetadataUpdates != 0 || second.Skipped != 2 {
+		t.Fatalf("second index = inserted %d updated %d metadata %d skipped %d, want both pages skipped",
+			second.Inserted, second.Updated, second.MetadataUpdates, second.Skipped)
+	}
+	if after := readConfluenceDocument(t, dbPath, "conf/"+host+"/1001").CrawledAt; after != before {
+		t.Fatalf("crawled_at = %q, want the stored %q kept", after, before)
+	}
+}
+
+func TestConfluenceMalformedADFListItemDoesNotStopIndexing(t *testing.T) {
+	api := newFakeConfluence(t)
+	malformed := `{"type":"doc","version":1,"content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"orphan item text"}]}]}]}`
+	api.setPage(1001, "Malformed", malformed)
+
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	sources := confluenceSource("conf", api.seedURL(1001))
+	resp, err := indexConfluence(t, api, sources, dbPath, nil)
+	if err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	if resp.PageCount != 1 {
+		t.Fatalf("pageCount = %d, want 1", resp.PageCount)
+	}
+	host := strings.TrimPrefix(api.server.URL, "http://")
+	content := readConfluenceDocument(t, dbPath, "conf/"+host+"/1001").Content
+	if !strings.Contains(content, "- orphan item text") {
+		t.Fatalf("content = %q, want the orphan list item rendered", content)
 	}
 }
 
@@ -522,6 +594,9 @@ func TestSamePageFailingInExportKeepsTextWhileLiveCrawlRemovesIt(t *testing.T) {
 	}
 	if countResults(t, exportDB, "cherry") != 1 {
 		t.Fatal("the export must refresh its readable sibling")
+	}
+	if err := os.Chmod(filepath.Join(dir, "b.md"), 0o644); err != nil {
+		t.Fatalf("restore chmod: %v", err)
 	}
 	afterBytes, err := os.ReadFile(filepath.Join(dir, "b.md"))
 	if err != nil {

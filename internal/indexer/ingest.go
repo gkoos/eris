@@ -74,8 +74,17 @@ type DocumentInput struct {
 // MetadataFingerprint identifies every stored metadata value, including the ones
 // that also feed the search index (title, space, URL, dates), so an index run can
 // tell "nothing changed" from "metadata changed" from "content changed".
+//
+// A direct Confluence crawl sets a fresh crawl time on every page each sync. That time is
+// still stored, but it cannot make an unchanged page look changed, so it stays out of the
+// fingerprint for that source type.
 func (d DocumentInput) MetadataFingerprint() string {
-	return ContentHash(fmt.Sprintf("%q|%q|%q|%q|%+v", d.Title, d.SpaceKey, d.SourceURL, d.ModifiedAt, d.Metadata))
+	metadata := d.Metadata
+	if d.SourceType == TypeConfluence {
+		metadata.CrawledAt = ""
+	}
+
+	return ContentHash(fmt.Sprintf("%q|%q|%q|%q|%+v", d.Title, d.SpaceKey, d.SourceURL, d.ModifiedAt, metadata))
 }
 
 // CrawlInfo describes the crawl a folder came from, as recorded by the crawler.

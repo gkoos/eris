@@ -20,6 +20,8 @@ github.com/gkoos/eris-connectors v1.2.0 h1:0VmmBGwtq9ZhQNr6xIzSC6W3tYkweE25okqu3
 github.com/gkoos/eris-connectors v1.2.0/go.mod h1:Q/v0Lc+RtzdFVJ0f362mZjWKU6L3jcNKxTMuw5Ihnpo=
 github.com/gkoos/eris-connectors v1.4.0 h1:v/hOkLcIhoYPMHbwd0zO2YKBCOMmdoLFKml8sI7JhsY=
 github.com/gkoos/eris-connectors v1.4.0/go.mod h1:ekl/8wWJEC7BPdv3NhL1kAJiZnAqwYUSB0Y6z0BxtUE=
+github.com/gkoos/eris-connectors v1.4.1 h1:AclRRkonAMKYRjZVZjEjpTBADDUPJKg6HScppAnxtxs=
+github.com/gkoos/eris-connectors v1.4.1/go.mod h1:ekl/8wWJEC7BPdv3NhL1kAJiZnAqwYUSB0Y6z0BxtUE=
 github.com/glebarez/go-sqlite v1.23.0 h1:FyhIq4jqmgphQAUlY79zPldYGwISEZikaDfhiGWkkaI=
 github.com/glebarez/go-sqlite v1.23.0/go.mod h1:IIYrOH3L0rHY3jb4IXOHoWdklNajSGUN2eJcvK8WrnI=
 github.com/go-logr/logr v1.4.4 h1:tG4xh9yMsRCAiodLVTxyrkzSZ9+o0L1Kg/+cPVcbP/8=

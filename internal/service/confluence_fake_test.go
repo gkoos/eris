@@ -27,6 +27,7 @@ type fakeConfluencePage struct {
 	createdAt        string
 	versionCreatedAt string
 	parentID         string
+	spaceID          string
 }
 
 type fakeConfluenceComment struct {
@@ -45,6 +46,7 @@ type fakeConfluence struct {
 	pages         map[int64]*fakeConfluencePage
 	children      map[int64][]int64
 	comments      map[int64][]fakeConfluenceComment
+	spaces        map[string]string
 	users         map[string]string
 	failPage      map[int64]int
 	failPageAfter map[int64]int
@@ -63,6 +65,7 @@ func newFakeConfluence(t *testing.T) *fakeConfluence {
 		pages:         map[int64]*fakeConfluencePage{},
 		children:      map[int64][]int64{},
 		comments:      map[int64][]fakeConfluenceComment{},
+		spaces:        map[string]string{},
 		users:         map[string]string{"u1": "Ada Lovelace", "u2": "Grace Hopper"},
 		failPage:      map[int64]int{},
 		failPageAfter: map[int64]int{},
@@ -77,6 +80,7 @@ func newFakeConfluence(t *testing.T) *fakeConfluence {
 	mux.HandleFunc("GET /wiki/api/v2/pages/{id}/footer-comments", api.handleComments)
 	mux.HandleFunc("GET /wiki/api/v2/footer-comments/{id}/children", api.handleCommentChildren)
 	mux.HandleFunc("GET /wiki/api/v2/pages/{id}/direct-children", api.handleChildren)
+	mux.HandleFunc("GET /wiki/api/v2/spaces/{id}", api.handleSpace)
 	mux.HandleFunc("GET /wiki/rest/api/user", api.handleUser)
 	mux.HandleFunc("GET /wiki/rest/api/search", api.handleSearch)
 
@@ -99,22 +103,6 @@ func (f *fakeConfluence) setPage(id int64, title string, body string) {
 		createdAt:        "2026-01-05T09:00:00Z",
 		versionCreatedAt: "2026-01-06T10:30:00Z",
 	}
-}
-
-func (f *fakeConfluence) setVersion(id int64, version int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	if page := f.pages[id]; page != nil {
-		page.version = version
-	}
-}
-
-func (f *fakeConfluence) removePage(id int64) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	delete(f.pages, id)
 }
 
 func (f *fakeConfluence) setChildren(parent int64, children ...int64) {
@@ -153,20 +141,6 @@ func (f *fakeConfluence) resetPageHits() {
 	defer f.mu.Unlock()
 
 	f.pageHits = map[int64]int{}
-}
-
-func (f *fakeConfluence) allowComments(id int64) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	delete(f.failComments, id)
-}
-
-func (f *fakeConfluence) allowChildren(id int64) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	delete(f.failChildren, id)
 }
 
 func (f *fakeConfluence) seedURL(id int64) string {
@@ -246,7 +220,27 @@ func (f *fakeConfluence) handlePage(w http.ResponseWriter, r *http.Request) {
 	if page.parentID != "" {
 		payload["parentId"] = page.parentID
 	}
+	if page.spaceID != "" {
+		payload["spaceId"] = page.spaceID
+	}
 	writeConfluenceJSON(w, http.StatusOK, payload)
+}
+
+func (f *fakeConfluence) handleSpace(w http.ResponseWriter, r *http.Request) {
+	if f.failure(w) {
+		return
+	}
+	id := r.PathValue("id")
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key, ok := f.spaces[id]
+	if !ok {
+		writeConfluenceJSON(w, http.StatusNotFound, map[string]any{"message": "Space not found"})
+
+		return
+	}
+	writeConfluenceJSON(w, http.StatusOK, map[string]any{"id": id, "key": key})
 }
 
 func (f *fakeConfluence) handleComments(w http.ResponseWriter, r *http.Request) {

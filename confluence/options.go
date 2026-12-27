@@ -75,3 +75,9 @@ func siteURLFromSeed(seed string) string {
 
 	return fmt.Sprintf("%s://%s", u.Scheme, u.Host)
 }
+
+// HostForSeed returns the lower-cased host of a seed URL, or an empty string when the seed
+// has none.
+func HostForSeed(seed string) string {
+	return hostOfURL(strings.TrimSpace(seed))
+}

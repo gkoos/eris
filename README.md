@@ -13,6 +13,7 @@ registers the bundled packages.
 | `local` | Lists the files below a directory and reads them back through a root they cannot leave |
 | `github` | Lists the files of a repository at one commit and reads them back through the GitHub API, with no clone and no git executable |
 | `confluence` | Reads Confluence Cloud pages, comments, attachments and children through the REST API, and crawls a site from one or more seed pages |
+| `confluence/markdown` | Renders Confluence Atlas doc format (ADF) and page comments to Markdown |
 
 ## Deletion
 

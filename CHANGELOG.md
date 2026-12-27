@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/gkoos/eris-mcp/compare/v1.0.0...v1.1.0) (2026-12-27)
+
+
+### Features
+
+* serve indexed revision and verify retrieval across source kinds ([#47](https://github.com/gkoos/eris-mcp/issues/47)) ([a9d8d75](https://github.com/gkoos/eris-mcp/commit/a9d8d757b78bebe704311c2dab41d54f13d5f2c5))
+
 ## [1.0.0](https://github.com/gkoos/eris-mcp/compare/v0.7.0...v1.0.0) (2026-12-17)
 
 

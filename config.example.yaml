@@ -25,10 +25,12 @@ db:
 # is crawler output (type confluence2md); any other folder is read as plain Markdown and
 # text files (type folder). The type is detected when omitted. A github source reads one
 # repository on one branch through the GitHub REST API and carries a repository and branch
-# instead of a path; its token is read from GITHUB_TOKEN, never from this file.
-# The direct Confluence crawler (type confluence with seeds) is validated but not indexed by
-# this build yet. Document ids are prefixed with the source id, so two sources can hold pages
-# with the same key. A folder argument or --source flags replace this list for one run.
+# instead of a path; its token is read from GITHUB_TOKEN, never from this file. A confluence
+# source crawls the Confluence API directly from one or more seed pages; its credentials are
+# read from CONFLUENCE_USERNAME and CONFLUENCE_TOKEN (and CONFLUENCE_AUTH_MODE /
+# CONFLUENCE_CLOUD_ID when set), never from this file. Document ids are prefixed with the
+# source id, so two sources can hold pages with the same key. A folder argument or --source
+# flags replace this list for one run.
 # sources:
 #   - id: engineering
 #     type: confluence2md
@@ -42,6 +44,11 @@ db:
 #     type: github
 #     repository: acme/handbook
 #     branch: main
+#   - id: wiki
+#     type: confluence
+#     seeds:
+#       - https://acme.atlassian.net/wiki/spaces/DOCS/pages/123/Page
+#       - https://acme.atlassian.net/wiki/spaces/DOCS/pages/456/Other
 
 embedding:
   # Provider id. bow-local (default) needs no network; use "list" with

@@ -88,7 +88,7 @@ eris stats --db ./output/eris.db --json
 
 ```text
 eris index [folder] [--db path] [--config file] [--rebuild] [--scoped] [--json] [--skip-embeddings]
-  [--fail-if-stale] [--source id[:type]=path | id:github=owner/name@branch ...] [--only id ...]
+  [--fail-if-stale] [--source id[:type]=path | id:github=owner/name@branch | id:confluence=<seed URL> ...] [--only id ...]
   [--attempt-id id] [--progress]
 eris query --q text
   [--db path] [--config file]
@@ -191,6 +191,37 @@ source records the commit it was read at:
   as having failures, so the next sync compares the tree again and fetches it. Invalid credentials,
   an unreachable repository or branch, a network outage and a tree that cannot be listed completely
   fail the whole source, which keeps its previous documents and checkpoint.
+
+### Indexing a Confluence Site Directly
+
+A `confluence` source crawls Confluence Cloud from one or more seed pages through the same shared
+crawler `confluence2md` uses, renders each page in memory and indexes it: no export directory is
+written. It needs a database location, because there is no source folder to hold it.
+
+```sh
+eris index --source wiki:confluence=https://acme.atlassian.net/wiki/spaces/DOCS/pages/123/Page \
+  --source wiki:confluence=https://acme.atlassian.net/wiki/spaces/DOCS/pages/456/Other \
+  --db ./state/eris.db
+```
+
+Repeating the flag with the same id adds seeds to one source; the configuration file lists them
+under `seeds:`. The credentials are read from `CONFLUENCE_USERNAME` and `CONFLUENCE_TOKEN`, with
+`CONFLUENCE_AUTH_MODE` (`auto`, `classic` or `scoped`) and `CONFLUENCE_CLOUD_ID` optional. They
+never belong in a configuration file.
+
+Every sync starts a fresh crawl from the seeds; a page whose text and metadata did not change is
+kept by the store without being rewritten or re-embedded. Comments are appended to the page text
+and pages discovered through comments, children or macros are indexed like any other page.
+
+- A page that fails to read on its own leaves the index and is retried on the next sync.
+- When discovery did not finish (a page below the depth limit failed, or a comment, macro or child
+  listing failed), the pages the index already holds that the crawl did not reach keep their
+  earlier text instead of being removed. Confirmed deletions and individually failed pages are
+  still applied.
+- Invalid credentials, an unreachable site, a network outage, a failed seed page or a rate limit
+  fail the whole source, which keeps its previous documents and reports failure.
+- With `--progress`, crawl events (one JSON line per page and per warning) are written to stderr; a
+  page failure never touches the single JSON document `--json` writes to stdout.
 
 ### Configuration File
 
@@ -394,7 +425,7 @@ or list them under `sources:` in the configuration file (see `config.example.yam
 
 ### Source types
 
-A source has one of five types, set with `type:` in the configuration file, `--source id:type=path`, or `--source id:github=owner/name@branch` for a repository: `file` (one file), `folder` (a folder of notes), `confluence2md` (crawler output, a folder with `metadata.json`), `confluence` (a direct crawl, `seeds:`) and `github` (`repository:` and `branch:`). Fields of another type are rejected. This build indexes `file`, `folder`, `confluence2md` and `github`; a `confluence` source is still refused with "cannot index yet". A `file` source indexes only the named Markdown, text or document file, as one document identified by its file name. A single file has no folder to hold the database, so it needs `--db` or `db.path`. A file that is missing, is a folder or is not a supported type is refused and the index is left as it was: a missing file is never read as an emptied source, so what the index holds for it is kept. A file that exists but cannot be read keeps its earlier indexed text, as in a folder. Without a type, a folder with `metadata.json` is `confluence2md`, a regular file is `file`, and anything else is `folder`; a source already in the index keeps its committed type, and naming a different one is an error unless you `--rebuild`.
+A source has one of five types, set with `type:` in the configuration file, `--source id:type=path`, `--source id:github=owner/name@branch` for a repository or `--source id:confluence=<seed URL>` for a direct crawl: `file` (one file), `folder` (a folder of notes), `confluence2md` (crawler output, a folder with `metadata.json`), `confluence` (a direct crawl, `seeds:`) and `github` (`repository:` and `branch:`). Fields of another type are rejected. A `file` source indexes only the named Markdown, text or document file, as one document identified by its file name. A single file has no folder to hold the database, so it needs `--db` or `db.path`. A file that is missing, is a folder or is not a supported type is refused and the index is left as it was: a missing file is never read as an emptied source, so what the index holds for it is kept. A file that exists but cannot be read keeps its earlier indexed text, as in a folder. Without a type, a folder with `metadata.json` is `confluence2md`, a regular file is `file`, and anything else is `folder`; a source already in the index keeps its committed type, and naming a different one is an error unless you `--rebuild`.
 
 ### GitHub sources
 
@@ -407,6 +438,18 @@ cannot be listed completely, invalid credentials, an unreachable repository or b
 network outage fail the source instead, which keeps its documents and its checkpoint. A file
 that cannot be downloaded or extracted completely leaves the index, unlike a local file, which
 keeps its earlier text.
+
+### Confluence sources
+
+A `confluence` source keeps no crawl state of its own: every sync crawls from the configured seeds
+again, and a page the index already holds at the same text and metadata is kept without being
+rewritten or re-embedded. Each page records its host, canonical URL, version, depth, parent, space,
+authors and timestamps, and its document id is `<source>/<host>/<page id>`, the same key an export
+of that page uses. An individually failed page leaves the index. When discovery was incomplete,
+pages the crawl did not reach keep their earlier index; the source's result reports
+`incomplete`, `incompleteReasons` and `retainedPages`, and `eris stats --source <id>` returns the
+committed outcome and warnings. Invalid credentials, an unreachable site, a network outage, a
+failed seed page or a rate limit fail the source and keep its previous documents.
 
 ### Plain folders of files
 

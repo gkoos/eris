@@ -101,11 +101,12 @@ type Corpus struct {
 	SkipReasons map[string]int
 	// Partial lists documents that were indexed but not read completely.
 	Partial []PartialDocument
-	// Retained lists the ids of documents whose file was found but could not be read as a
-	// whole item (corrupt, encrypted, timed out, unsupported). They are not in Documents,
-	// yet a missing result is not evidence of deletion: the caller keeps what the index
-	// already holds for them. A file left out on purpose (too large, not text, empty)
-	// is not listed, so its earlier version is removed.
+	// Retained lists the ids of documents the index keeps as they are. For a local source
+	// these are items found but not readable as a whole (corrupt, encrypted, timed out,
+	// unsupported); for a direct confluence crawl whose discovery did not finish they are
+	// pages the crawl did not reach. They are not in Documents, yet a missing result is not
+	// evidence of deletion. An item left out on purpose (too large, not text, empty) is not
+	// listed, so its earlier version is removed.
 	Retained []string
 	// Gaps lists paths below the source folder, with forward slashes, that disappeared while
 	// the folder was being listed. Whatever the index holds at or below them is not known to
@@ -123,6 +124,14 @@ type Corpus struct {
 	// the previous result had no item failures, so every document the index holds for the
 	// source stays exactly as it is.
 	KeepAll bool
+	// Incomplete reports that discovery did not finish, so a page the crawl did not reach
+	// cannot be taken as deleted.
+	Incomplete bool
+	// IncompleteReasons names each discovery step that did not finish.
+	IncompleteReasons []string
+	// Warnings lists problems of pages that were still indexed, such as a comment listing
+	// that failed.
+	Warnings []string
 }
 
 // PartialDocument is a document that was indexed with part of its content missing, such as
@@ -150,6 +159,10 @@ type LoadOptions struct {
 	// checkpoint the index already holds for the source, and the test of whether a blob the
 	// source lists is already indexed. It is ignored for every other type.
 	GitHub *GitHubLoad
+	// Confluence carries what a confluence source needs besides its configuration: the
+	// clients that read each host, the crawl settings and the ids the index holds for the
+	// source. It is ignored for every other type.
+	Confluence *ConfluenceLoad
 }
 
 type ChunkInput struct {
@@ -204,6 +217,8 @@ func LoadSourceWith(ctx context.Context, source Source, chunkSize int, overlap i
 		return loadFiles(ctx, source, chunkSize, overlap, opts)
 	case TypeGitHub:
 		return loadGitHub(ctx, source, chunkSize, overlap, opts)
+	case TypeConfluence:
+		return loadConfluence(ctx, source, chunkSize, overlap, opts)
 	}
 
 	return loadCorpus(source, chunkSize, overlap)

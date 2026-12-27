@@ -106,7 +106,7 @@ func (a *App) runIndex(args []string) int {
 	progress := fs.Bool("progress", false, "Write one JSON progress event per line to stderr while indexing")
 	skipEmbeddings := fs.Bool("skip-embeddings", false, "Store no embeddings and leave the vector channel empty")
 	var sourceSpecs, onlyIDs stringListFlag
-	fs.Var(&sourceSpecs, "source", "Source to index as id=path, id:type=path (type file, folder or confluence2md, detected when omitted for a new source) or id:github=owner/name@branch; repeatable. Replaces the folder argument and the sources in the configuration file")
+	fs.Var(&sourceSpecs, "source", "Source to index as id=path, id:type=path (type file, folder or confluence2md, detected when omitted for a new source), id:github=owner/name@branch or id:confluence=<seed URL> (repeat with the same id for more seeds); repeatable. Replaces the folder argument and the sources in the configuration file")
 	fs.Var(&onlyIDs, "only", "Refresh only the configured source with this id; repeatable. Implies --scoped, and an id the configuration does not list is an error")
 	attemptID := fs.String("attempt-id", "", "Caller's id for this attempt, stored with each source's committed result (defaults to the run id)")
 	removeSource := fs.String("remove-source", "", "Remove every document of one source id from the index and exit; needs --db or db.path")
@@ -249,6 +249,12 @@ func (a *App) runIndex(args []string) int {
 			}
 			if source.UnreadableFiles > 0 {
 				fmt.Printf("  source %s: %d files could not be read; any earlier version in the index was kept\n", source.ID, source.UnreadableFiles)
+			}
+			if source.Incomplete {
+				fmt.Printf("  source %s: discovery was incomplete; %d pages not reached keep their earlier index\n", source.ID, source.RetainedPages)
+			}
+			for _, warning := range source.CrawlWarnings {
+				fmt.Printf("  source %s: %s\n", source.ID, warning)
 			}
 			for _, partial := range source.PartialDocuments {
 				if partial.Total > 0 {
@@ -1007,7 +1013,9 @@ func reindexHint(sources []indexer.Source, dbPath, configPath string) string {
 		parts = append(parts, shellQuote(sources[0].Folder))
 	default:
 		for _, source := range sources {
-			parts = append(parts, "--source", shellQuote(sourceSpec(source)))
+			for _, spec := range sourceSpecs(source) {
+				parts = append(parts, "--source", shellQuote(spec))
+			}
 		}
 	}
 	parts = append(parts, "--db", shellQuote(dbPath))
@@ -1019,14 +1027,22 @@ func reindexHint(sources []indexer.Source, dbPath, configPath string) string {
 	return strings.Join(parts, " ")
 }
 
-// sourceSpec renders one source the way the --source flag takes it, so a hint repeats the
-// source exactly: a github source carries a repository and branch instead of a folder.
-func sourceSpec(source indexer.Source) string {
-	if source.Type == indexer.TypeGitHub {
-		return source.ID + ":" + indexer.TypeGitHub + "=" + source.Repository + "@" + source.Branch
+// sourceSpecs renders one source the way the --source flag takes it, so a hint repeats the
+// source exactly: a github source carries a repository and branch instead of a folder, and
+// a confluence source repeats the flag once per seed.
+func sourceSpecs(source indexer.Source) []string {
+	switch source.Type {
+	case indexer.TypeGitHub:
+		return []string{source.ID + ":" + indexer.TypeGitHub + "=" + source.Repository + "@" + source.Branch}
+	case indexer.TypeConfluence:
+		specs := make([]string, 0, len(source.Seeds))
+		for _, seed := range source.Seeds {
+			specs = append(specs, source.ID+":"+indexer.TypeConfluence+"="+seed)
+		}
+		return specs
+	default:
+		return []string{source.ID + "=" + source.Folder}
 	}
-
-	return source.ID + "=" + source.Folder
 }
 
 // indexHint is the recovery command after an index run found the corpus stale. A scoped
@@ -1072,7 +1088,7 @@ func resolveIndexSources(folders, specs, only []string, scoped bool, configured 
 			}
 			sources = append(sources, source)
 		}
-		return normalizeSources(sources)
+		return normalizeSources(mergeConfluenceSeeds(sources))
 	}
 
 	if len(folders) == 1 {
@@ -1088,6 +1104,28 @@ func resolveIndexSources(folders, specs, only []string, scoped bool, configured 
 	}
 
 	return normalizeSources(indexer.SingleSource("."))
+}
+
+// mergeConfluenceSeeds combines repeated --source flags of one confluence source id into one
+// source with every seed, in the order given. Other types keep their entries, so a repeated
+// id is still refused by normalisation.
+func mergeConfluenceSeeds(sources []indexer.Source) []indexer.Source {
+	merged := make([]indexer.Source, 0, len(sources))
+	at := make(map[string]int)
+	for _, source := range sources {
+		if source.Type != indexer.TypeConfluence {
+			merged = append(merged, source)
+			continue
+		}
+		if index, ok := at[source.ID]; ok {
+			merged[index].Seeds = append(merged[index].Seeds, source.Seeds...)
+			continue
+		}
+		at[source.ID] = len(merged)
+		merged = append(merged, source)
+	}
+
+	return merged
 }
 
 // selectConfiguredSources returns the configured sources with the given ids, in the order
@@ -1250,8 +1288,20 @@ func sourceResultsJSON(results []service.SourceResult) []map[string]any {
 			entry["repository"] = result.Repository
 			entry["branch"] = result.Branch
 		}
+		if len(result.Seeds) > 0 {
+			entry["seeds"] = result.Seeds
+		}
 		if result.CommitSHA != "" {
 			entry["commitSha"] = result.CommitSHA
+		}
+		if result.Incomplete {
+			entry["incomplete"] = true
+		}
+		if len(result.IncompleteReasons) > 0 {
+			entry["incompleteReasons"] = result.IncompleteReasons
+		}
+		if result.RetainedPages > 0 {
+			entry["retainedPages"] = result.RetainedPages
 		}
 		if result.Outcome != "" {
 			entry["attemptId"] = result.AttemptID

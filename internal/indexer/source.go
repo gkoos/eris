@@ -2,6 +2,7 @@ package indexer
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,10 +39,9 @@ func IsKnownType(sourceType string) bool {
 	return IsLocalType(sourceType) || sourceType == TypeConfluence || sourceType == TypeGitHub
 }
 
-// IsIndexableType reports whether this build can read the type. The direct Confluence
-// crawler is not available yet.
+// IsIndexableType reports whether this build can read the type.
 func IsIndexableType(sourceType string) bool {
-	return sourceType == TypeFile || sourceType == TypeFolder || sourceType == TypeConfluence2md || sourceType == TypeGitHub
+	return IsKnownType(sourceType)
 }
 
 // DefaultSourceID names the source created for a single folder given without an id.
@@ -76,11 +76,12 @@ func SingleSource(folder string) []Source {
 
 // ParseSourceSpec reads an "id=folder" or "id:type=folder" flag value. Without a type,
 // the type is detected from the folder. A github source carries no folder, so it is written
-// "id:github=owner/name@branch".
+// "id:github=owner/name@branch". A confluence source carries one seed URL per flag:
+// "id:confluence=https://site/spaces/S/pages/123".
 func ParseSourceSpec(spec string) (Source, error) {
 	name, input, found := strings.Cut(spec, "=")
 	if !found {
-		return Source{}, fmt.Errorf("source %q must be written id=folder, id:type=folder or id:github=owner/name@branch", spec)
+		return Source{}, fmt.Errorf("source %q must be written id=folder, id:type=folder, id:github=owner/name@branch or id:confluence=<seed URL>", spec)
 	}
 
 	id, sourceType, _ := strings.Cut(name, ":")
@@ -94,6 +95,14 @@ func ParseSourceSpec(spec string) (Source, error) {
 		}
 		source.Repository = strings.TrimSpace(repository)
 		source.Branch = strings.TrimSpace(branch)
+
+		return source, nil
+	}
+	if source.Type == TypeConfluence {
+		if input == "" {
+			return Source{}, fmt.Errorf("source %q of type confluence must be written id:confluence=<seed URL>", spec)
+		}
+		source.Seeds = []string{input}
 
 		return source, nil
 	}
@@ -135,8 +144,29 @@ func validateKind(source Source) error {
 	case source.Type == TypeConfluence && len(source.Seeds) == 0:
 		return fmt.Errorf("source %q needs at least one crawl seed", source.ID)
 	}
+	for _, seed := range source.Seeds {
+		parsed, err := url.Parse(seed)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return fmt.Errorf("source %q crawl seed %q is not a valid URL", source.ID, seed)
+		}
+	}
 
 	return nil
+}
+
+// normalizeSeeds trims every seed and drops the empty ones, keeping a nil list nil.
+func normalizeSeeds(seeds []string) []string {
+	if seeds == nil {
+		return nil
+	}
+	out := make([]string, 0, len(seeds))
+	for _, seed := range seeds {
+		if trimmed := strings.TrimSpace(seed); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+
+	return out
 }
 
 // NormalizeSources checks every source, detects the type of those that have none, and
@@ -166,6 +196,7 @@ func normalizeSources(sources []Source, detect bool) ([]Source, error) {
 		source.ID = strings.TrimSpace(source.ID)
 		source.Type = strings.TrimSpace(source.Type)
 		source.Folder = strings.TrimSpace(source.Folder)
+		source.Seeds = normalizeSeeds(source.Seeds)
 
 		switch {
 		case source.ID == "":

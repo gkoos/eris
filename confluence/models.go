@@ -19,6 +19,7 @@ type FullPageData struct {
 	CreatedAt string // ISO 8601 timestamp when page was created
 	AuthorID  string // Account ID of page creator
 	ParentID  string // Parent page ID in Confluence hierarchy
+	SpaceID   string // Numeric ID of the space the page belongs to
 	Version   struct {
 		Number    int
 		CreatedAt string // ISO 8601 timestamp of last modification
@@ -65,4 +66,5 @@ type PageStateData struct {
 	Status              string
 	Version             int
 	AttachmentSignature string
+	SpaceID             string
 }

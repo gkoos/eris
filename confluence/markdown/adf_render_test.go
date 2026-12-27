@@ -52,6 +52,16 @@ func TestADFRender_DecisionList(t *testing.T) {
 	}
 }
 
+func TestADFRender_MalformedListItemDoesNotPanic(t *testing.T) {
+	got, err := ToMarkdown(adf(`{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"orphan"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "- orphan") {
+		t.Fatalf("expected the orphan list item text, got:\n%s", got)
+	}
+}
+
 func TestADFRender_Caption(t *testing.T) {
 	got, err := ToMarkdown(adf(
 		`{"type":"mediaSingle","content":[` +

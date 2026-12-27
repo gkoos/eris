@@ -20,6 +20,7 @@ type testPage struct {
 	Status  string
 	Body    string
 	Parent  string
+	SpaceID string
 }
 
 type testComment struct {
@@ -34,6 +35,7 @@ type crawlSite struct {
 	pages       map[int64]testPage
 	comments    map[int64][]testComment
 	children    map[int64][]int64
+	spaces      map[string]string
 	macro       map[string][]int64
 	fail        map[string]int
 	delay       map[int64]time.Duration
@@ -49,6 +51,7 @@ func newCrawlSite(t *testing.T) *crawlSite {
 		pages:       map[int64]testPage{},
 		comments:    map[int64][]testComment{},
 		children:    map[int64][]int64{},
+		spaces:      map[string]string{},
 		macro:       map[string][]int64{},
 		fail:        map[string]int{},
 		delay:       map[int64]time.Duration{},
@@ -61,6 +64,7 @@ func newCrawlSite(t *testing.T) *crawlSite {
 	mux.HandleFunc("GET /wiki/api/v2/pages/{id}/footer-comments", s.pageComments)
 	mux.HandleFunc("GET /wiki/api/v2/footer-comments/{id}/children", s.commentChildren)
 	mux.HandleFunc("GET /wiki/api/v2/pages/{id}/direct-children", s.pageChildren)
+	mux.HandleFunc("GET /wiki/api/v2/spaces/{id}", s.space)
 	mux.HandleFunc("GET /wiki/rest/api/search", s.search)
 	mux.HandleFunc("GET /wiki/rest/api/user", s.user)
 
@@ -141,7 +145,29 @@ func (s *crawlSite) page(w http.ResponseWriter, r *http.Request) {
 	if page.Parent != "" {
 		payload["parentId"] = page.Parent
 	}
+	if page.SpaceID != "" {
+		payload["spaceId"] = page.SpaceID
+	}
 	writeTestJSON(w, http.StatusOK, payload)
+}
+
+func (s *crawlSite) space(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if status, failed := s.fail["space:"+id]; failed {
+		writeTestJSON(w, status, map[string]any{"message": "space failed"})
+
+		return
+	}
+	key, ok := s.spaces[id]
+	if !ok {
+		writeTestJSON(w, http.StatusNotFound, map[string]any{"message": "Space not found"})
+
+		return
+	}
+	writeTestJSON(w, http.StatusOK, map[string]any{"id": id, "key": key})
 }
 
 func (s *crawlSite) pageComments(w http.ResponseWriter, r *http.Request) {
@@ -389,6 +415,168 @@ func previously(pages map[string]*Page) map[string]Previous {
 	}
 
 	return previous
+}
+
+func TestCrawlResolvesEachPagesOwnSpaceKey(t *testing.T) {
+	site := newCrawlSite(t)
+	site.pages[1] = testPage{
+		Title: "One", Version: 1, SpaceID: "10",
+		Body: `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"see ","marks":[{"type":"link","attrs":{"href":"/spaces/OPS/pages/2/Two"}}]}]}]}`,
+	}
+	site.pages[2] = testPage{Title: "Two", Version: 1, Body: `{"type":"doc","content":[]}`, SpaceID: "20"}
+	site.pages[3] = testPage{Title: "Three", Version: 1, Body: `{"type":"doc","content":[]}`, SpaceID: "10"}
+	site.children[1] = []int64{3}
+	site.spaces["10"] = "DOCS"
+	site.spaces["20"] = "OPS"
+
+	res, err := Crawl(context.Background(), Options{
+		Clients: site.clients(t), Seeds: []PageRef{{Host: site.host(), ID: 1}},
+		SpaceKey: "DOCS", MaxDepth: 2, Concurrency: 4, QueueSize: 10, FollowChildren: true,
+	})
+	if err != nil {
+		t.Fatalf("crawl: %v", err)
+	}
+	if got := res.Pages[PageKey(site.host(), 1)].SpaceKey; got != "DOCS" {
+		t.Fatalf("page 1 space = %q, want DOCS", got)
+	}
+	if got := res.Pages[PageKey(site.host(), 2)].SpaceKey; got != "OPS" {
+		t.Fatalf("page 2 space = %q, want the page's own space OPS", got)
+	}
+	if got := site.requestCount("/wiki/api/v2/spaces/10"); got != 1 {
+		t.Fatalf("space 10 lookups = %d, want one cached lookup for both pages", got)
+	}
+	if got := site.requestCount("/wiki/api/v2/spaces/20"); got != 1 {
+		t.Fatalf("space 20 lookups = %d, want one", got)
+	}
+}
+
+func TestGetSpaceKeyMergesConcurrentLookups(t *testing.T) {
+	site := newCrawlSite(t)
+	site.spaces["10"] = "DOCS"
+	client := site.clients(t).ForHost(site.host())
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			key, err := client.GetSpaceKey(context.Background(), "10")
+			if err == nil && key != "DOCS" {
+				err = fmt.Errorf("key = %q, want DOCS", key)
+			}
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent lookup: %v", err)
+		}
+	}
+	if got := site.requestCount("/wiki/api/v2/spaces/10"); got != 1 {
+		t.Fatalf("space 10 requests = %d, want one shared request", got)
+	}
+}
+
+func TestGetSpaceKeyRejectsAndDoesNotCacheAnEmptyKey(t *testing.T) {
+	site := newCrawlSite(t)
+	site.spaces["10"] = ""
+	client := site.clients(t).ForHost(site.host())
+
+	if key, err := client.GetSpaceKey(context.Background(), "10"); err == nil {
+		t.Fatalf("key = %q, want an error for an empty key", key)
+	}
+	site.mu.Lock()
+	site.spaces["10"] = "OPS"
+	site.mu.Unlock()
+	key, err := client.GetSpaceKey(context.Background(), "10")
+	if err != nil || key != "OPS" {
+		t.Fatalf("second lookup = %q, %v, want OPS after the correction", key, err)
+	}
+	if got := site.requestCount("/wiki/api/v2/spaces/10"); got != 2 {
+		t.Fatalf("space 10 requests = %d, want the empty answer not cached", got)
+	}
+}
+
+func TestCrawlIncrementalResolvesEachPagesOwnSpaceKey(t *testing.T) {
+	site := newCrawlSite(t)
+	site.pages[1] = testPage{Title: "One", Version: 1, SpaceID: "10", Body: adfDoc(adfText("see"), adfLink(2))}
+	site.pages[2] = testPage{Title: "Two", Version: 1, SpaceID: "20", Body: adfDoc(adfText("leaf"))}
+	site.spaces["10"] = "DOCS"
+	site.spaces["20"] = "OPS"
+
+	full, err := Crawl(context.Background(), seeded(t, site, 1))
+	if err != nil {
+		t.Fatalf("full crawl: %v", err)
+	}
+	previous := previously(full.Pages)
+
+	// A fresh client set, so the incremental lookups are really made.
+	next := seeded(t, site, 1)
+	next.Previous = previous
+	res, err := Crawl(context.Background(), next)
+	if err != nil {
+		t.Fatalf("incremental crawl: %v", err)
+	}
+	one := res.Pages[PageKey(site.host(), 1)]
+	two := res.Pages[PageKey(site.host(), 2)]
+	if one == nil || one.Status != PageUnchanged || two == nil || two.Status != PageUnchanged {
+		t.Fatalf("pages 1/2 = %+v %+v, want both unchanged", one, two)
+	}
+	if one.SpaceKey != "DOCS" || two.SpaceKey != "OPS" {
+		t.Fatalf("incremental spaces = %q / %q, want DOCS / OPS", one.SpaceKey, two.SpaceKey)
+	}
+}
+
+func TestCrawlSpaceLookupFailureWarnsAndFallsBack(t *testing.T) {
+	site := newCrawlSite(t)
+	site.pages[1] = testPage{Title: "One", Version: 1, SpaceID: "10", Body: adfDoc(adfText("hello"))}
+	site.spaces["10"] = "DOCS"
+	site.fail["space:10"] = http.StatusInternalServerError
+
+	opts := seeded(t, site, 1)
+	opts.SpaceKey = "FALLBACK"
+	res, err := Crawl(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("crawl: %v", err)
+	}
+	page := res.Pages[PageKey(site.host(), 1)]
+	if page.SpaceKey != "FALLBACK" {
+		t.Fatalf("space = %q, want the fallback key", page.SpaceKey)
+	}
+	if !strings.Contains(strings.Join(page.Warnings, " "), "space key lookup failed") {
+		t.Fatalf("warnings = %v, want the space lookup warning", page.Warnings)
+	}
+}
+
+func TestCrawlIncrementalSpaceLookupFailureWarnsAndFallsBack(t *testing.T) {
+	site := newCrawlSite(t)
+	site.pages[1] = testPage{Title: "One", Version: 1, SpaceID: "10", Body: adfDoc(adfText("hello"))}
+	site.spaces["10"] = "DOCS"
+
+	full, err := Crawl(context.Background(), seeded(t, site, 1))
+	if err != nil {
+		t.Fatalf("full crawl: %v", err)
+	}
+	previous := previously(full.Pages)
+
+	site.fail["space:10"] = http.StatusInternalServerError
+	next := seeded(t, site, 1)
+	next.SpaceKey = "FALLBACK"
+	next.Previous = previous
+	res, err := Crawl(context.Background(), next)
+	if err != nil {
+		t.Fatalf("incremental crawl: %v", err)
+	}
+	page := res.Pages[PageKey(site.host(), 1)]
+	if page.Status != PageUnchanged || page.SpaceKey != "FALLBACK" {
+		t.Fatalf("page = %+v, want an unchanged page on the fallback key", page)
+	}
+	if !strings.Contains(strings.Join(page.Warnings, " "), "space key lookup failed") {
+		t.Fatalf("warnings = %v, want the space lookup warning", page.Warnings)
+	}
 }
 
 func TestCrawlReachesEachPageOnceAcrossSeeds(t *testing.T) {

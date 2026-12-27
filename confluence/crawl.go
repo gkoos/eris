@@ -447,7 +447,11 @@ func (c *crawl) incremental(ctx context.Context, client *Client, page *Page, pre
 	page.Status = PageUnchanged
 	page.Title = state.Title
 	page.Version = state.Version
-	page.SpaceKey = c.opts.SpaceKey
+	spaceKey, warning := spaceKeyFor(ctx, client, state.SpaceID, c.opts.SpaceKey)
+	page.SpaceKey = spaceKey
+	if warning != "" {
+		page.Warnings = append(page.Warnings, warning)
+	}
 	page.SourceURL = pageURL(client, page.ID)
 	page.CanonicalURL = page.SourceURL
 	page.AttachmentSignature = state.AttachmentSignature
@@ -516,7 +520,11 @@ func (c *crawl) fetch(ctx context.Context, client *Client, page *Page) {
 	page.SourceURL = fetched.Links.Webui
 	page.CanonicalURL = fetched.Links.Webui
 	page.Version = fetched.Version.Number
-	page.SpaceKey = fetched.Space.Key
+	spaceKey, warning := spaceKeyFor(ctx, client, fetched.SpaceID, fetched.Space.Key)
+	page.SpaceKey = spaceKey
+	if warning != "" {
+		page.Warnings = append(page.Warnings, warning)
+	}
 	page.CreatedAt = fetched.CreatedAt
 	page.LastModifiedAt = fetched.Version.CreatedAt
 	page.AuthorID = fetched.AuthorID
@@ -641,6 +649,20 @@ func refsForHost(host string, ids []int64) []PageRef {
 	}
 
 	return refs
+}
+
+// spaceKeyFor resolves the key of the page's own space from its numeric space id, falling
+// back to the given key when the page names no space or the lookup fails.
+func spaceKeyFor(ctx context.Context, client *Client, spaceID string, fallback string) (string, string) {
+	if strings.TrimSpace(spaceID) == "" {
+		return fallback, ""
+	}
+	key, err := client.GetSpaceKey(ctx, spaceID)
+	if err != nil {
+		return fallback, fmt.Sprintf("space key lookup failed: %v", err)
+	}
+
+	return key, ""
 }
 
 func pageURL(client *Client, pageID int64) string {

@@ -65,6 +65,7 @@ type Client struct {
 	token          string
 	mode           string
 	userNames      userNameCache // per-client display-name cache (see user_client.go)
+	spaceKeys      spaceKeyCache // per-client space key cache (see space_client.go)
 }
 
 // NewClient creates an authenticated Confluence Cloud client.
@@ -141,6 +142,7 @@ func NewClient(siteURL, apiBaseURL, username, token string, retry RetryConfig, r
 		allowedOrigins: allowedOrigins,
 		username:       username,
 		token:          token,
+		spaceKeys:      spaceKeyCache{entries: map[string]*spaceKeyEntry{}},
 	}, nil
 }
 
@@ -239,6 +241,7 @@ func (c *Client) GetPageByID(ctx context.Context, pageID int64, spaceKey string)
 		CreatedAt: page.CreatedAt,
 		AuthorID:  page.AuthorID,
 		ParentID:  page.ParentID,
+		SpaceID:   page.SpaceID,
 	}
 
 	if page.Version != nil {
@@ -279,9 +282,10 @@ func (c *Client) GetPageState(ctx context.Context, pageID int64, includeAttachme
 	}
 
 	state := &PageStateData{
-		ID:     pageID,
-		Title:  strings.TrimSpace(page.Title),
-		Status: strings.TrimSpace(page.Status),
+		ID:      pageID,
+		Title:   strings.TrimSpace(page.Title),
+		Status:  strings.TrimSpace(page.Status),
+		SpaceID: page.SpaceID,
 	}
 	if page.Version != nil {
 		state.Version = page.Version.Number

@@ -107,7 +107,7 @@ func renderOrderedList(node ADFNode, ctx *RenderContext, buf *strings.Builder) {
 }
 
 func renderListItem(node ADFNode, ctx *RenderContext, buf *strings.Builder) {
-	indent := strings.Repeat("  ", ctx.ListDepth-1)
+	indent := strings.Repeat("  ", max(ctx.ListDepth-1, 0))
 	var prefix string
 	if ctx.ListType == "ordered" {
 		ctx.OrderedIdx++

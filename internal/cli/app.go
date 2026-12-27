@@ -101,6 +101,10 @@ func (a *App) runIndex(args []string) int {
 	configPath := registerConfigFlag(fs)
 	rebuild := fs.Bool("rebuild", false, "Recreate the database file before indexing")
 	scoped := fs.Bool("scoped", false, "Refresh only the listed sources and leave every other source in the index untouched; without it the listed sources replace the whole index")
+	rebuildInit := fs.Bool("rebuild-init", false, "Create the replacement index a staged rebuild fills; the live index is not touched")
+	rebuildPublish := fs.Bool("rebuild-publish", false, "Validate the replacement a staged rebuild filled and switch it in")
+	rebuildDiscard := fs.Bool("rebuild-discard", false, "Delete the replacement a staged rebuild left behind")
+	staged := fs.Bool("staged", false, "Write the --only sources into the replacement a staged rebuild initialised")
 	jsonOutput := fs.Bool("json", false, "Emit machine-readable JSON output")
 	failIfStale := fs.Bool("fail-if-stale", false, "Exit non-zero when the crawl completed after this run started")
 	progress := fs.Bool("progress", false, "Write one JSON progress event per line to stderr while indexing")
@@ -142,16 +146,90 @@ func (a *App) runIndex(args []string) int {
 	// The flag counts as given even when its value is blank, so an empty variable in a
 	// script is rejected here and cannot fall through to ordinary indexing, which with
 	// --rebuild would recreate the whole index.
-	if flagNamesVisited(fs)["remove-source"] {
+	visited := flagNamesVisited(fs)
+
+	// A staged rebuild is one rebuild in steps: --rebuild-init makes the replacement,
+	// --only <id> --staged fills it one source at a time with that source's credentials, and
+	// --rebuild-publish switches it in. --rebuild-discard throws a partial replacement away.
+	// These modes are exclusive and --remove-source accepts none of them; every mode is
+	// checked before any operation runs, so conflicting flags cannot delete anything.
+	modes := 0
+	for _, on := range []bool{*rebuild, *rebuildInit, *rebuildPublish, *rebuildDiscard, *staged} {
+		if on {
+			modes++
+		}
+	}
+	if modes > 1 {
+		fmt.Fprintln(os.Stderr, "index: --rebuild, --rebuild-init, --rebuild-publish, --rebuild-discard and --staged cannot be combined")
+		return exitCodeInvalidUsage
+	}
+	if visited["remove-source"] {
 		if strings.TrimSpace(*removeSource) == "" {
 			fmt.Fprintln(os.Stderr, "index: --remove-source needs a source id")
 			return exitCodeInvalidUsage
 		}
-		if len(folders) > 0 || len(sourceSpecs) > 0 || len(onlyIDs) > 0 || *rebuild || *scoped {
-			fmt.Fprintln(os.Stderr, "index: --remove-source cannot be combined with a folder, --source, --only, --rebuild or --scoped")
+		if len(folders) > 0 || len(sourceSpecs) > 0 || len(onlyIDs) > 0 || *scoped || *rebuild || *rebuildInit || *rebuildPublish || *rebuildDiscard || *staged {
+			fmt.Fprintln(os.Stderr, "index: --remove-source cannot be combined with a folder, --source, --only, --scoped, --rebuild, a staged rebuild or --staged")
 			return exitCodeInvalidUsage
 		}
 		return a.runRemoveSource(*removeSource, *dbPathFlag, cfg.File.DBPath(), *jsonOutput)
+	}
+	if *rebuildInit || *rebuildDiscard {
+		if len(folders) > 0 || len(sourceSpecs) > 0 || len(onlyIDs) > 0 || *scoped {
+			fmt.Fprintln(os.Stderr, "index: --rebuild-init and --rebuild-discard take only --db or db.path")
+			return exitCodeInvalidUsage
+		}
+		dbPath, err := rebuildDBPath(*dbPathFlag, cfg.File.DBPath())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "index: %v\n", err)
+			return exitCodeInvalidUsage
+		}
+		if *rebuildInit {
+			resp, err := service.InitRebuild(context.Background(), dbPath)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "index: %v\n", err)
+				return exitCodeInvalidUsage
+			}
+			return printRebuildInit(resp, *jsonOutput)
+		}
+		resp, err := service.DiscardRebuild(context.Background(), dbPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "index: %v\n", err)
+			return exitCodeInvalidUsage
+		}
+		return printRebuildDiscard(resp, *jsonOutput)
+	}
+	if *rebuildPublish {
+		if len(folders) > 0 || len(sourceSpecs) > 0 || len(onlyIDs) > 0 || *scoped {
+			fmt.Fprintln(os.Stderr, "index: --rebuild-publish uses the configured sources and takes no folder, --source, --only or --scoped")
+			return exitCodeInvalidUsage
+		}
+		sources, err := resolveIndexSources(nil, nil, nil, false, cfg.File.Sources)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "index: %v\n", err)
+			return exitCodeInvalidUsage
+		}
+		dbPath, err := resolveIndexDBPath(sources, *dbPathFlag, cfg.File.DBPath())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "index: %v\n", err)
+			return exitCodeInvalidUsage
+		}
+		resp, err := service.PublishRebuild(context.Background(), dbPath, sources)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "index: %v\n", err)
+			return exitCodeInvalidUsage
+		}
+		return printRebuildPublish(resp, *jsonOutput)
+	}
+	if *staged {
+		if len(folders) > 0 || len(sourceSpecs) > 0 || *scoped {
+			fmt.Fprintln(os.Stderr, "index: --staged refreshes --only sources from the configuration file and takes no folder, --source or --scoped")
+			return exitCodeInvalidUsage
+		}
+		if len(onlyIDs) == 0 {
+			fmt.Fprintln(os.Stderr, "index: --staged needs at least one --only source id")
+			return exitCodeInvalidUsage
+		}
 	}
 
 	options, err := resolveEmbeddingOptions(flagOptions, embeddingValues.present(fs), cfg.File)
@@ -187,6 +265,7 @@ func (a *App) runIndex(args []string) int {
 		DBPath:    dbPath,
 		Rebuild:   *rebuild,
 		Scoped:    *scoped,
+		Staged:    *staged,
 		Embedding: options,
 		AttemptID: *attemptID,
 	})
@@ -227,6 +306,9 @@ func (a *App) runIndex(args []string) int {
 		}
 		if indexResp.Scoped {
 			payload["scoped"] = true
+		}
+		if indexResp.Staged {
+			payload["staged"] = true
 		}
 		b, _ := json.MarshalIndent(payload, "", "  ")
 		fmt.Println(string(b))
@@ -1248,6 +1330,78 @@ func (a *App) runRemoveSource(sourceID, dbPathFlag, configuredPath string, jsonO
 	return exitCodeOK
 }
 
+// rebuildDBPath resolves the database of a staged-rebuild step that takes no sources.
+func rebuildDBPath(dbPathFlag, configuredPath string) (string, error) {
+	path := strings.TrimSpace(firstNonBlank(dbPathFlag, configuredPath))
+	if path == "" {
+		return "", errors.New("a staged rebuild needs --db or db.path")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve db path: %w", err)
+	}
+
+	return abs, nil
+}
+
+func printRebuildInit(resp *service.RebuildInitResponse, jsonOutput bool) int {
+	if jsonOutput {
+		b, _ := json.MarshalIndent(map[string]any{
+			"schemaVersion": outputSchemaV1,
+			"command":       "rebuild-init",
+			"dbPath":        resp.DBPath,
+			"replaced":      resp.Replaced,
+		}, "", "  ")
+		fmt.Println(string(b))
+
+		return exitCodeOK
+	}
+	if resp.Replaced {
+		fmt.Printf("cleared the earlier replacement for %s\n", resp.DBPath)
+	}
+	fmt.Printf("staged rebuild ready for %s; fill it with: eris index --config <file> --only <id> --staged\n", resp.DBPath)
+
+	return exitCodeOK
+}
+
+func printRebuildPublish(resp *service.RebuildPublishResponse, jsonOutput bool) int {
+	if jsonOutput {
+		b, _ := json.MarshalIndent(map[string]any{
+			"schemaVersion": outputSchemaV1,
+			"command":       "rebuild-publish",
+			"dbPath":        resp.DBPath,
+			"sources":       resp.Sources,
+		}, "", "  ")
+		fmt.Println(string(b))
+
+		return exitCodeOK
+	}
+	fmt.Printf("published the staged rebuild to %s (%d sources)\n", resp.DBPath, len(resp.Sources))
+
+	return exitCodeOK
+}
+
+func printRebuildDiscard(resp *service.RebuildDiscardResponse, jsonOutput bool) int {
+	if jsonOutput {
+		b, _ := json.MarshalIndent(map[string]any{
+			"schemaVersion": outputSchemaV1,
+			"command":       "rebuild-discard",
+			"dbPath":        resp.DBPath,
+			"discarded":     resp.Discarded,
+		}, "", "  ")
+		fmt.Println(string(b))
+
+		return exitCodeOK
+	}
+	if resp.Discarded {
+		fmt.Printf("discarded the staged rebuild for %s\n", resp.DBPath)
+	} else {
+		fmt.Printf("no staged rebuild to discard for %s\n", resp.DBPath)
+	}
+
+	return exitCodeOK
+}
+
 // firstNonBlank returns the first value that carries something other than whitespace.
 func firstNonBlank(values ...string) string {
 	for _, value := range values {
@@ -1375,6 +1529,8 @@ func (a *App) printUsage(out *os.File) {
 	_, _ = fmt.Fprintln(out, "Usage:")
 	_, _ = fmt.Fprintln(out, "  eris index [folder] [--db path] [--config file] [--rebuild] [--json] [--skip-embeddings] [--source id=folder ...] [--progress]")
 	_, _ = fmt.Fprintln(out, "  eris index --remove-source id --db path [--config file] [--json]")
+	_, _ = fmt.Fprintln(out, "  eris index --rebuild-init|--rebuild-publish|--rebuild-discard --db path [--config file] [--json]")
+	_, _ = fmt.Fprintln(out, "  eris index --only id --staged --db path [--config file] [--json]")
 	_, _ = fmt.Fprintln(out, "  eris query --q text [--db path] [--config file] [--mode hybrid|lexical|vector] [--fusion weighted|rrf] [--offset N] [--limit N] [--json] [--explain] [--lexical-only]")
 	_, _ = fmt.Fprintln(out, "  eris stats [--db path] [--config file] [--json]")
 	_, _ = fmt.Fprintln(out, "  eris document --id documentId [--section N] [--db path] [--config file] [--json]")

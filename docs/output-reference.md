@@ -121,6 +121,17 @@ Text output prints `removed <n> documents of source <id> from <db>` and `documen
 
 The command exits 2 for an unknown source id, a missing database, or when combined with a folder, `--source`, `--rebuild` or `--scoped`.
 
+## Staged Rebuild (`index --rebuild-init`, `--only <id> --staged`, `--rebuild-publish`, `--rebuild-discard`)
+
+A staged rebuild fills the replacement beside the live index one source at a time, each step in its own process with only that source's credentials in the environment, then switches the replacement in once.
+
+- `eris index --config <file> --rebuild-init`: creates the replacement (`<db>.rebuild`) and clears any earlier one. The live index is not touched. JSON: `schemaVersion`, `command` (`rebuild-init`), `dbPath`, `replaced` (an earlier replacement was cleared).
+- `eris index --config <file> --only <id> --staged [--attempt-id <id>] --json`: refreshes one configured source into the replacement. The payload is the `index` payload with `staged` and `scoped` set, and the source's committed result in `sources[]` as usual.
+- `eris index --config <file> --rebuild-publish [--json]`: validates that every configured source has a committed result in the replacement with the source type the configuration gives it, and that its vectors share one identity, then switches it in. JSON: `schemaVersion`, `command` (`rebuild-publish`), `dbPath`, `sources` (the ids published).
+- `eris index --config <file> --rebuild-discard [--json]`: removes the replacement. JSON: `schemaVersion`, `command` (`rebuild-discard`), `dbPath`, `discarded`.
+
+While a replacement exists, an ordinary `eris index` run and `--remove-source` are refused until it is published or discarded; a one-shot `--rebuild` clears the replacement and publishes its own. Publishing a replacement that is missing a source or whose staged source types do not match the configuration leaves the replacement in place and the live index untouched. `--progress` events during `--staged` are the same as for indexing.
+
 ## Query Output
 
 ## Text Output (`query`)

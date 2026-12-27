@@ -30,6 +30,10 @@ type IndexRequest struct {
 	// with Rebuild, and it is refused when it would change the index's embedding identity,
 	// because the vectors of the other sources would then no longer match.
 	Scoped bool
+	// Staged writes the run into the replacement a staged rebuild initialised, refreshing
+	// only the listed sources. The live index is not touched; PublishRebuild switches the
+	// replacement in. It behaves as a scoped run and cannot be combined with Rebuild.
+	Staged bool
 	// Progress, when set, is called synchronously as the run advances. It must not
 	// block for long, because indexing waits for it.
 	Progress func(ProgressEvent)
@@ -102,7 +106,9 @@ type IndexResponse struct {
 	Incremental bool
 	Rebuild     bool
 	// Scoped reports that the run could only delete documents of the sources it listed.
-	Scoped              bool
+	Scoped bool
+	// Staged reports that the run wrote into a staged rebuild's replacement, not the live index.
+	Staged              bool
 	DBPath              string
 	EmbeddingName       string
 	EmbeddingSource     string
@@ -138,6 +144,10 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	if req.Scoped && req.Rebuild {
 		return nil, fmt.Errorf("a scoped run cannot rebuild: a rebuild recreates the whole index")
 	}
+	if req.Staged && req.Rebuild {
+		return nil, fmt.Errorf("a staged run cannot rebuild: a rebuild recreates the whole index")
+	}
+	scoped := req.Scoped || req.Staged
 
 	// The index may live inside a source folder, and taking its lock creates that folder.
 	// A folder that does not exist is a mistake, not an empty source, so it is refused
@@ -172,9 +182,17 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		defer func() { _ = writer.Release() }()
 	}
 
+	// A staged rebuild owns the index until it is published or discarded: an ordinary
+	// refresh would write the live index after staging began and then be replaced by it.
+	if !req.Rebuild && !req.Staged && stagedRebuildExists(dbPath) {
+		return nil, fmt.Errorf("a rebuild is staged for %s; publish it with --rebuild-publish or discard it with --rebuild-discard before indexing", dbPath)
+	}
+
 	// Types are resolved before normalisation infers one: a known source keeps the type it
-	// was committed with, and detection only ever sees a source that is new.
-	resolved, err := resolveCommittedTypes(ctx, dbPath, req.Sources, req.Rebuild)
+	// was committed with, and detection only ever sees a source that is new. A staged
+	// rebuild starts from an empty replacement, so it resolves types the way a rebuild
+	// does and can change a source's type.
+	resolved, err := resolveCommittedTypes(ctx, dbPath, req.Sources, req.Rebuild || req.Staged)
 	if err != nil {
 		return nil, fmt.Errorf("index sources are invalid: %w", err)
 	}
@@ -215,9 +233,12 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	// A rebuild builds its replacement beside the live index and swaps it in once every
 	// source has been read and published, so a failure leaves the live index as it was.
 	// The exclusive lock means a staged file already there is the leftover of a crashed run.
+	// A staged run writes into the replacement a staged rebuild initialised and leaves the
+	// live index alone.
 	workPath := dbPath
 	published := false
-	if req.Rebuild {
+	switch {
+	case req.Rebuild:
 		workPath, err = db.StagedPath(dbPath)
 		if err != nil {
 			return nil, fmt.Errorf("index rebuild failed to resolve db path: %w", err)
@@ -230,6 +251,15 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 				_ = db.RemoveDatabaseFiles(workPath)
 			}
 		}()
+	case req.Staged:
+		stagedPath, exists, err := stagedRebuildPath(dbPath)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, fmt.Errorf("no staged rebuild exists for %s; create one with: eris index --config <file> --rebuild-init", dbPath)
+		}
+		workPath = stagedPath
 	}
 
 	database, err := db.Open(workPath)
@@ -243,7 +273,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	}
 
 	runMode := "incremental"
-	if req.Rebuild {
+	if req.Rebuild || req.Staged {
 		runMode = "rebuild"
 	}
 
@@ -266,7 +296,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		embeddingName = embProvider.Name()
 	}
 
-	if req.Scoped {
+	if scoped {
 		if err := checkScopedEmbeddingIdentity(ctx, database, sources, embeddingName); err != nil {
 			return nil, err
 		}
@@ -302,7 +332,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	for i, source := range sources {
 		sourceOptions := loadOptions
 		if source.Type == indexer.TypeGitHub {
-			githubLoad, err := githubLoadFor(ctx, database, source.ID, githubClient, req.Rebuild, embeddingName)
+			githubLoad, err := githubLoadFor(ctx, database, source.ID, githubClient, req.Rebuild || req.Staged, embeddingName)
 			if err != nil {
 				return nil, fmt.Errorf("index ingestion failed for source %q: %w", source.ID, err)
 			}
@@ -497,7 +527,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		emit(ProgressEvent{Event: "document", SourceID: doc.SourceID, DocumentID: doc.ID, Status: status, Done: i + 1, Total: len(documents)})
 	}
 
-	if req.Rebuild && len(retainedIDs) > 0 {
+	if (req.Rebuild || req.Staged) && len(retainedIDs) > 0 {
 		// The replacement starts empty, so what the live index holds for an item that could
 		// not be read this time is carried over, as a refresh would have kept it.
 		if _, err := db.CopyRetainedDocuments(ctx, database, dbPath, retainedIDs, embeddingName); err != nil {
@@ -542,7 +572,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		}
 		embeddingWrites += written
 
-		if req.Scoped {
+		if scoped {
 			sourceIDs := make([]string, 0, len(sources))
 			for _, source := range sources {
 				sourceIDs = append(sourceIDs, source.ID)
@@ -559,7 +589,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		// so query time can detect a mismatch instead of scoring zeros. A scoped run has
 		// already refused a different identity, so it has nothing to prune.
 		if embProvider.Caps().Enabled() {
-			if !req.Scoped {
+			if !scoped {
 				removed, err := db.DeleteEmbeddingsNotNamed(ctx, tx, embProvider.Name())
 				if err != nil {
 					return fmt.Errorf("index stale embedding cleanup failed: %w", err)
@@ -575,7 +605,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			return fmt.Errorf("index run completion failed: %w", err)
 		}
 
-		if !req.Scoped {
+		if !scoped {
 			ids := make([]string, 0, len(sources))
 			for _, source := range sources {
 				ids = append(ids, source.ID)
@@ -640,9 +670,10 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 
 	return &IndexResponse{
 		Status:              "phase4-ready",
-		Incremental:         !req.Rebuild,
+		Incremental:         !req.Rebuild && !req.Staged,
 		Rebuild:             req.Rebuild,
-		Scoped:              req.Scoped,
+		Scoped:              scoped,
+		Staged:              req.Staged,
 		DBPath:              dbPath,
 		EmbeddingName:       embProvider.Name(),
 		EmbeddingSource:     embSource,

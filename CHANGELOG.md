@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.2](https://github.com/gkoos/eris-connectors/compare/v1.4.1...v1.4.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **confluence:** expose discovery failure causes on each page ([#15](https://github.com/gkoos/eris-connectors/issues/15)) ([026fa85](https://github.com/gkoos/eris-connectors/commit/026fa8507f3613b95721968c319dd308de1cda2b))
+
 ## [1.4.1](https://github.com/gkoos/eris-connectors/compare/v1.4.0...v1.4.1) (2026-12-27)
 
 

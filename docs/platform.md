@@ -7,7 +7,7 @@ Tools that together form a local-first knowledge pipeline — from raw sources t
 | Tool | Role |
 |------|------|
 | [`confluence2md`](https://github.com/gkoos/confluence2md) | Crawls Confluence and exports pages as local Markdown files |
-| [`eris`](https://github.com/gkoos/eris) | Indexes `confluence2md` exports, folders of Markdown/text files and PDF/Office/RTF documents into a searchable SQLite database |
+| [`eris`](https://github.com/gkoos/eris) | Indexes single files, folders, `confluence2md` exports, direct Confluence crawls and GitHub repository branches, plus PDF/Office/RTF documents, into a searchable SQLite database |
 | [`eris-mcp`](https://github.com/gkoos/eris-mcp) | Serves the index to AI clients through seven MCP tools: `eris.search`, `eris.stats`, `eris.facets`, `eris.list_spaces`, `eris.list_sources`, `eris.get_document` and `eris.get_section`, each also registered under its bare name (`search`, `stats`, `facets`, `list_spaces`, `list_sources`, `get_document`, `get_section`) |
 
 ## Architecture
@@ -20,7 +20,7 @@ Tools that together form a local-first knowledge pipeline — from raw sources t
 
 `confluence2md` authenticates to Confluence via the REST API, fetches pages and attachments, converts HTML to Markdown, and writes one `.md` file per page with stable filenames and deterministic YAML front matter. It produces a `metadata.json` link graph and an `index.md` start page.
 
-Content does not have to come from Confluence: any folder of Markdown or text files is indexed as a `files` source, and PDF, Word, OpenDocument, PowerPoint, Excel and RTF documents are read by the built-in extractors.
+Content does not have to come from Confluence: a single file or a folder of Markdown or text files is indexed as a `file` or `folder` source, a direct Confluence crawl and a GitHub repository branch are read through their APIs, and PDF, Word, OpenDocument, PowerPoint, Excel and RTF documents are read by the built-in extractors.
 
 ### 2. Index — `eris`
 
@@ -40,7 +40,7 @@ Wraps `eris` as a stdio MCP server and exposes seven tools to any MCP-compatible
 | `eris.get_document` | A stored document's full text and its sections. |
 | `eris.get_section` | One whole section of a document. |
 
-The server accepts any index that writes schema version 3 — the schema written since v1.5.0 — so a server or indexer upgrade within that range does not force a rebuild; a database written by an older indexer is refused with a message naming the rebuild command. It resolves its embedding provider from `ERIS_EMBEDDING_*` variables and the `config.yaml` named by `ERIS_CONFIG` (variables win, a call can override both), so it must resolve the same identity the index was built with — a mismatch is reported as an actionable error instead of degrading silently to text-only scores, and `mode: "lexical"` works without any embedding configuration.
+The server accepts any index that writes schema version 4 — the schema written since v1.7.0 — so a server or indexer upgrade within that range does not force a rebuild; a database written by an older indexer is refused with a message naming the rebuild command. It resolves its embedding provider from `ERIS_EMBEDDING_*` variables and the `config.yaml` named by `ERIS_CONFIG` (variables win, a call can override both), so it must resolve the same identity the index was built with — a mismatch is reported as an actionable error instead of degrading silently to text-only scores, and `mode: "lexical"` works without any embedding configuration.
 
 ## Quick Start
 

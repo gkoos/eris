@@ -21,7 +21,7 @@ import (
 // indexerModuleVersion pins the indexer release that builds the fixture index. It
 // matches the version this module requires, so the test follows the same paths a
 // release build takes.
-const indexerModuleVersion = "v1.6.0"
+const indexerModuleVersion = "v1.10.0"
 
 var (
 	installIndexerOnce sync.Once
@@ -301,25 +301,31 @@ func resultTitles(t *testing.T, payload map[string]any) []string {
 // TestOfflineLegacyIndexIsRefusedByEveryTool checks that an index with an older
 // schema version gets rebuild guidance from list_spaces as well as from search.
 func TestOfflineLegacyIndexIsRefusedByEveryTool(t *testing.T) {
-	dbPath := buildIndex(t, writeCorpus(t))
+	// Schema versions 1 and 3 are both older than what this build writes, so both are
+	// refused with the same rebuild guidance.
+	for _, version := range []int{1, 3} {
+		t.Run(fmt.Sprintf("schema %d", version), func(t *testing.T) {
+			dbPath := buildIndex(t, writeCorpus(t))
 
-	legacy, err := sql.Open("sqlite", filepath.ToSlash(dbPath))
-	if err != nil {
-		t.Fatalf("open fixture index: %v", err)
-	}
-	if _, err := legacy.Exec("PRAGMA user_version = 1;"); err != nil {
-		t.Fatalf("downgrade fixture index: %v", err)
-	}
-	if err := legacy.Close(); err != nil {
-		t.Fatalf("close fixture index: %v", err)
-	}
+			legacy, err := sql.Open("sqlite", filepath.ToSlash(dbPath))
+			if err != nil {
+				t.Fatalf("open fixture index: %v", err)
+			}
+			if _, err := legacy.Exec(fmt.Sprintf("PRAGMA user_version = %d;", version)); err != nil {
+				t.Fatalf("downgrade fixture index: %v", err)
+			}
+			if err := legacy.Close(); err != nil {
+				t.Fatalf("close fixture index: %v", err)
+			}
 
-	session := startSession(t, dbPath)
-	for i, tool := range []string{"eris.list_spaces", "eris.stats"} {
-		text, isError := toolResult(t, session.call(10+i, tool, map[string]any{}))
-		if !isError || !strings.Contains(text, "--rebuild") {
-			t.Fatalf("%s on a legacy index = %q (error=%v), want rebuild guidance", tool, text, isError)
-		}
+			session := startSession(t, dbPath)
+			for i, tool := range []string{"eris.list_spaces", "eris.stats"} {
+				text, isError := toolResult(t, session.call(10+i, tool, map[string]any{}))
+				if !isError || !strings.Contains(text, "--rebuild") {
+					t.Fatalf("%s on a legacy index = %q (error=%v), want rebuild guidance", tool, text, isError)
+				}
+			}
+		})
 	}
 }
 
@@ -495,8 +501,8 @@ func TestOfflineIndexShapesResults(t *testing.T) {
 	if first["canonicalUrl"] != "https://example.test/pages/2001-canonical" {
 		t.Fatalf("canonicalUrl = %v, want the link the crawler recorded", first["canonicalUrl"])
 	}
-	if first["documentId"] != "default/2001" || first["sourceId"] != "default" || first["sourceType"] != "confluence" {
-		t.Fatalf("source fields = %v / %v / %v, want default/2001, default, confluence",
+	if first["documentId"] != "default/2001" || first["sourceId"] != "default" || first["sourceType"] != "confluence2md" {
+		t.Fatalf("source fields = %v / %v / %v, want default/2001, default, confluence2md",
 			first["documentId"], first["sourceId"], first["sourceType"])
 	}
 
@@ -586,8 +592,8 @@ func TestOfflineFilesOnlyIndexHasNoSpaces(t *testing.T) {
 		t.Fatalf("results = %v, want the notes file", results)
 	}
 	first, _ := results[0].(map[string]any)
-	if first["spaceKey"] != "" || first["sourceType"] != "files" {
-		t.Fatalf("result = %v, want an empty spaceKey and sourceType files", first)
+	if first["spaceKey"] != "" || first["sourceType"] != "folder" {
+		t.Fatalf("result = %v, want an empty spaceKey and sourceType folder", first)
 	}
 }
 
@@ -619,11 +625,11 @@ func TestOfflineMultiSourceIndexListsFiltersAndFacetsSources(t *testing.T) {
 		entry, _ := raw.(map[string]any)
 		byID[fmt.Sprint(entry["id"])] = entry
 	}
-	if byID["wiki"]["type"] != "confluence" || byID["wiki"]["documents"] != float64(3) {
-		t.Fatalf("wiki source = %v, want confluence with 3 documents", byID["wiki"])
+	if byID["wiki"]["type"] != "confluence2md" || byID["wiki"]["documents"] != float64(3) {
+		t.Fatalf("wiki source = %v, want confluence2md with 3 documents", byID["wiki"])
 	}
-	if byID["notes"]["type"] != "files" || byID["notes"]["documents"] != float64(1) || byID["notes"]["chunks"] == nil {
-		t.Fatalf("notes source = %v, want files with 1 document", byID["notes"])
+	if byID["notes"]["type"] != "folder" || byID["notes"]["documents"] != float64(1) || byID["notes"]["chunks"] == nil {
+		t.Fatalf("notes source = %v, want folder with 1 document", byID["notes"])
 	}
 
 	filtered := toolPayload(t, session.call(3, "eris.search", map[string]any{
@@ -634,7 +640,7 @@ func TestOfflineMultiSourceIndexListsFiltersAndFacetsSources(t *testing.T) {
 		t.Fatalf("filtered results = %v, want only the notes document", results)
 	}
 	first, _ := results[0].(map[string]any)
-	if first["sourceId"] != "notes" || first["sourceType"] != "files" || first["documentId"] != "notes/notes.md" {
+	if first["sourceId"] != "notes" || first["sourceType"] != "folder" || first["documentId"] != "notes/notes.md" {
 		t.Fatalf("filtered result = %v, want the notes file with a source-prefixed id", first)
 	}
 

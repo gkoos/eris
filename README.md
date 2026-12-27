@@ -15,8 +15,8 @@ MCP server that exposes [eris](https://github.com/gkoos/eris) search to any MCP-
 
 ## Requirements
 
-- A SQLite index at schema version 3, written by [eris](https://github.com/gkoos/eris) **v1.6.0 or newer**. This server links v1.6.0; an index from an older release is refused with a message naming the rebuild command.
-- Source content can come from [`confluence2md`](https://github.com/gkoos/confluence2md) exports, plain folders of Markdown/text files, or PDF, Word, OpenDocument, PowerPoint, Excel and RTF documents
+- A SQLite index at schema version 4, written by [eris](https://github.com/gkoos/eris) **v1.7.0 or newer**. This server links v1.10.0; an index written by an older schema is refused with a message naming the rebuild command.
+- Source content can come from [`confluence2md`](https://github.com/gkoos/confluence2md) exports, plain folders of Markdown/text files, single files, a direct Confluence crawl or GitHub repository branches, or PDF, Word, OpenDocument, PowerPoint, Excel and RTF documents
 
 ## Environment Variables
 
@@ -53,7 +53,7 @@ Configured `priors` and `source_weights` apply to every search and facets call, 
 
 ## Upgrading an Index
 
-This server links `eris` v1.6.0, which writes schema version 3: it stores each document's full text and its sections, which `get_document` and `get_section` read. **An index written by an earlier release is refused** and has to be rebuilt once, with a message naming the command:
+This server links `eris` v1.10.0, which writes schema version 4: it stores each document's full text, its sections and the source-native revision it was indexed at, which `get_document` and `get_section` read. **An index written by an older schema is refused** and has to be rebuilt once, with a message naming the command:
 
 ```bash
 eris index ./output --rebuild
@@ -176,7 +176,7 @@ Response fields:
 | `results` | Array of result objects with chunk text and score breakdown |
 | `facets` | Present only when `facets` was requested: `{ "space": {...}, "author": {...}, "source": {...} }` with document counts |
 
-Result objects carry `canonicalUrl` when the crawler recorded one, `chunkCount` in `group: "document"` mode, and a `metadata` object with the document's crawler metadata (dates, version, parent, authors, link and attachment counts).
+Result objects carry `canonicalUrl` when the crawler recorded one, `revision` when the source reported one (a GitHub blob id, otherwise the page version, otherwise the modification time), `chunkCount` in `group: "document"` mode, and a `metadata` object with the document's crawler metadata (dates, version, parent, authors, link and attachment counts).
 
 Failures are returned as tool errors that keep the indexer's message and add the fix when the cause is actionable: an embedding mismatch names both identities, a missing or vector-less index names the rebuild command, and a disabled vector channel points at `ERIS_EMBEDDING_SKIP`. An index that another process holds locked past the busy timeout — typically an indexing run that is rewriting it — is reported as temporary, with advice to retry; every tool that reads the index does this. `mode: "lexical"` works without any embedding configuration.
 
@@ -198,7 +198,7 @@ List the sources the index holds, so a client can scope a search with `sources` 
 |---|---|---|
 | `dbPath` | | Override DB path. Falls back to `ERIS_DB`, then to `db.path` of the configuration file, then to `eris.db` in the current working directory. |
 
-Response fields: `schemaVersion`, `tool`, `dbPath`, `count`, and `sources` — an array ordered by id of `{ "id", "type", "documents", "chunks" }`, empty when the index holds no documents. `type` is `confluence` or `files`. A result carries the same `sourceId` and `sourceType`, and its `documentId` is prefixed with the source id.
+Response fields: `schemaVersion`, `tool`, `dbPath`, `count`, and `sources` — an array ordered by id of `{ "id", "type", "documents", "chunks" }`, empty when the index holds no documents. `type` is one of `file`, `folder`, `confluence2md`, `confluence` or `github`. A result carries the same `sourceId` and `sourceType`, and its `documentId` is prefixed with the source id.
 
 ### `eris.stats`
 
@@ -235,7 +235,7 @@ Read a whole indexed document by the `documentId` of a search result: its full t
 | `maxChars` | | Most characters of text to return, `0`–`100000`, default `20000`. `0` returns only the metadata and the section list |
 | `offset` | | Character offset to start from, default `0`. Pass the previous call's `nextOffset` to read on |
 
-Response fields: `schemaVersion`, `tool`, `dbPath`, `document` (`documentId`, `pageId`, `title`, `sourceId`, `sourceType`, `spaceKey`, `localPath`, `sourceUrl`, `canonicalUrl`, `metadata`, each optional one omitted when empty), `sections` (`index`, `breadcrumb`, `chars` for every section), `content`, `offset`, `totalChars`, and `nextOffset` only while text remains.
+Response fields: `schemaVersion`, `tool`, `dbPath`, `document` (`documentId`, `pageId`, `title`, `sourceId`, `sourceType`, `spaceKey`, `localPath`, `sourceUrl`, `canonicalUrl`, `revision`, `metadata`, each optional one omitted when empty), `sections` (`index`, `breadcrumb`, `chars` for every section), `content`, `offset`, `totalChars`, and `nextOffset` only while text remains.
 
 ### `eris.get_section`
 
@@ -307,6 +307,7 @@ Each `results[]` entry is the indexer's `Result` object: see [Output Reference �
 |---|---|
 | `rank`, `chunkId`, `documentId`, `pageId`, `title`, `localPath`, `spaceKey`, `sourceId`, `sourceType`, `sourceUrl`, `chunkText`, `chunkIndex`, `lexicalScore`, `vectorScore`, `fusedScore`, `fusion` | always |
 | `canonicalUrl` | when the crawler recorded one; it is the link to open, never reconstructed from `sourceUrl` |
+| `revision` | when the source reported one: a GitHub blob id, otherwise the page version, otherwise the modification time |
 | `baseChunkText`, `contextStartIndex`, `contextEndIndex`, `contextChunkCount` | when `expand` widened the result |
 | `chunkCount` | in `group: "document"` mode |
 | `section`, `sectionIndex` | `sectionIndex` always; `section`, the heading breadcrumb, when the chunk sits under a heading. Pass `documentId` and `sectionIndex` to `eris.get_section` |
@@ -365,9 +366,10 @@ A chunk-level search with default arguments against a three-page fixture index:
       "localPath": "apple.md",
       "spaceKey": "ENG",
       "sourceId": "default",
-      "sourceType": "confluence",
+      "sourceType": "confluence2md",
       "sourceUrl": "https://example.test/pages/2001",
       "canonicalUrl": "https://example.test/pages/2001-canonical",
+      "revision": "2026-02-10T10:00:00Z",
       "chunkText": "# Apple Runbook\n\nThe apple rotation happens on Mondays.",
       "chunkIndex": 0,
       "lexicalScore": 1,
@@ -384,8 +386,9 @@ A chunk-level search with default arguments against a three-page fixture index:
       "localPath": "oncall.md",
       "spaceKey": "OPS",
       "sourceId": "default",
-      "sourceType": "confluence",
+      "sourceType": "confluence2md",
       "sourceUrl": "https://example.test/pages/2002",
+      "revision": "2025-01-05T08:00:00Z",
       "chunkText": "# On-call Handbook\n\nEscalate the apple incident to the ops channel.",
       "chunkIndex": 0,
       "lexicalScore": 0,
@@ -413,8 +416,9 @@ The same index with `group: "document"` and `query: "deployment"`: two chunks of
       "localPath": "deploy.md",
       "spaceKey": "ENG",
       "sourceId": "default",
-      "sourceType": "confluence",
+      "sourceType": "confluence2md",
       "sourceUrl": "https://example.test/pages/2003",
+      "revision": "2026-03-01T09:00:00Z",
       "chunkText": "# Deployment\n\nIntro text.",
       "chunkIndex": 0,
       "lexicalScore": 1,
@@ -485,7 +489,7 @@ With `expand: 2`, the matched chunk arrives inside its window — `chunkText` is
       { "name": "bow-local:fnv1a@256", "dimension": 256, "chunks": 4 }
     ],
     "sources": [
-      { "id": "default", "type": "confluence", "documents": 3, "chunks": 4 }
+      { "id": "default", "type": "confluence2md", "documents": 3, "chunks": 4 }
     ],
     "metadata": {
       "documents": 3,
@@ -532,8 +536,8 @@ With `expand: 2`, the matched chunk arrives inside its window — `chunkText` is
   "dbPath": "/path/to/eris.db",
   "count": 2,
   "sources": [
-    { "id": "notes", "type": "files", "documents": 1, "chunks": 1 },
-    { "id": "wiki", "type": "confluence", "documents": 3, "chunks": 4 }
+    { "id": "notes", "type": "folder", "documents": 1, "chunks": 1 },
+    { "id": "wiki", "type": "confluence2md", "documents": 3, "chunks": 4 }
   ]
 }
 ```
@@ -575,7 +579,7 @@ GOOS=linux GOARCH=amd64 go build -o bin/eris-mcp-linux-amd64 .
 go test ./... -v
 ```
 
-The suite builds the server and drives it over stdio. Offline end-to-end tests install the pinned indexer (`go install ...@v1.6.0`), build an index from a temporary corpus with the default `bow-local` provider, and check:
+The suite builds the server and drives it over stdio. Offline end-to-end tests install the pinned indexer (`go install ...@v1.10.0`), build an index from a temporary corpus with the default `bow-local` provider, and check:
 
 - the tool list, `eris.list_spaces`, and a search narrowed by space;
 - an index of plain files only: `list_spaces` returns an empty array and results carry an empty `spaceKey`;
@@ -583,7 +587,16 @@ The suite builds the server and drives it over stdio. Offline end-to-end tests i
 - facet counts attached to a search payload;
 - `eris.stats`: size, stored embedding identity, metadata coverage and the crawl timestamp; then `eris.facets`, including the document total for a page with several matching chunks;
 - a multi-source index (a Confluence corpus plus a folder of files): `eris.list_sources`, the `sources` filter and the `source` facet;
-- `get_document` and `get_section`: whole sections from a search hit, code-point paging, the `parentId` filter, and the errors for unknown ids and bad paging arguments.
+- `get_document` and `get_section`: whole sections from a search hit, code-point paging, the `parentId` filter, and the errors for unknown ids and bad paging arguments;
+- provenance across all five source kinds (`file`, `folder`, `confluence2md`, `confluence`, `github`): `sourceId`, `sourceType`, `documentId`, `localPath` or `sourceUrl`/`canonicalUrl`, and `revision`, with grouping, sections, counts and pagination preserved;
+- identical filenames from two GitHub branches, separated by the `sources` filter and read back by each document id;
+- a source-wide failure preserves the index, an isolated GitHub or Confluence failure removes only the failed item and a retry restores it, and a failed local read retains its last text (skipped on Windows, where a file cannot be made unreadable);
+- a zero-document GitHub checkpoint, the last removal and same-ID recovery, rebuild rollback, a scoped refresh that stays out of workspace statistics, and a retained local item across a rebuild;
+- the step 07 parent/child Confluence case through `get_document`: the failed parent is absent and the unvisited child stays readable by its previous id until a complete crawl removes it;
+- a Sludge-shaped configuration file read through `ERIS_CONFIG`, with indexed source counts separate from the configured inventory and no acquisition credentials needed to query;
+- lexical search, document reads and section reads without an embedding provider, with hybrid and vector searches reporting the provider error.
+
+The source tests drive in-process fake GitHub and Confluence API servers through `ERIS_GITHUB_API_URL` and the `CONFLUENCE_*` variables, so they need no network beyond the first indexer install.
 
 Set `ERIS_BIN` to a prebuilt indexer CLI to build the fixture indexes with it instead of the pinned release, for example to test against an unreleased indexer.
 

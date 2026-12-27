@@ -146,21 +146,13 @@ func (a *App) runIndex(args []string) int {
 	// The flag counts as given even when its value is blank, so an empty variable in a
 	// script is rejected here and cannot fall through to ordinary indexing, which with
 	// --rebuild would recreate the whole index.
-	if flagNamesVisited(fs)["remove-source"] {
-		if strings.TrimSpace(*removeSource) == "" {
-			fmt.Fprintln(os.Stderr, "index: --remove-source needs a source id")
-			return exitCodeInvalidUsage
-		}
-		if len(folders) > 0 || len(sourceSpecs) > 0 || len(onlyIDs) > 0 || *rebuild || *scoped {
-			fmt.Fprintln(os.Stderr, "index: --remove-source cannot be combined with a folder, --source, --only, --rebuild or --scoped")
-			return exitCodeInvalidUsage
-		}
-		return a.runRemoveSource(*removeSource, *dbPathFlag, cfg.File.DBPath(), *jsonOutput)
-	}
+	visited := flagNamesVisited(fs)
 
 	// A staged rebuild is one rebuild in steps: --rebuild-init makes the replacement,
 	// --only <id> --staged fills it one source at a time with that source's credentials, and
 	// --rebuild-publish switches it in. --rebuild-discard throws a partial replacement away.
+	// These modes are exclusive and --remove-source accepts none of them; every mode is
+	// checked before any operation runs, so conflicting flags cannot delete anything.
 	modes := 0
 	for _, on := range []bool{*rebuild, *rebuildInit, *rebuildPublish, *rebuildDiscard, *staged} {
 		if on {
@@ -170,6 +162,17 @@ func (a *App) runIndex(args []string) int {
 	if modes > 1 {
 		fmt.Fprintln(os.Stderr, "index: --rebuild, --rebuild-init, --rebuild-publish, --rebuild-discard and --staged cannot be combined")
 		return exitCodeInvalidUsage
+	}
+	if visited["remove-source"] {
+		if strings.TrimSpace(*removeSource) == "" {
+			fmt.Fprintln(os.Stderr, "index: --remove-source needs a source id")
+			return exitCodeInvalidUsage
+		}
+		if len(folders) > 0 || len(sourceSpecs) > 0 || len(onlyIDs) > 0 || *scoped || *rebuild || *rebuildInit || *rebuildPublish || *rebuildDiscard || *staged {
+			fmt.Fprintln(os.Stderr, "index: --remove-source cannot be combined with a folder, --source, --only, --scoped, --rebuild, a staged rebuild or --staged")
+			return exitCodeInvalidUsage
+		}
+		return a.runRemoveSource(*removeSource, *dbPathFlag, cfg.File.DBPath(), *jsonOutput)
 	}
 	if *rebuildInit || *rebuildDiscard {
 		if len(folders) > 0 || len(sourceSpecs) > 0 || len(onlyIDs) > 0 || *scoped {

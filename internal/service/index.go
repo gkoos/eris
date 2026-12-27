@@ -189,8 +189,10 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 	}
 
 	// Types are resolved before normalisation infers one: a known source keeps the type it
-	// was committed with, and detection only ever sees a source that is new.
-	resolved, err := resolveCommittedTypes(ctx, dbPath, req.Sources, req.Rebuild)
+	// was committed with, and detection only ever sees a source that is new. A staged
+	// rebuild starts from an empty replacement, so it resolves types the way a rebuild
+	// does and can change a source's type.
+	resolved, err := resolveCommittedTypes(ctx, dbPath, req.Sources, req.Rebuild || req.Staged)
 	if err != nil {
 		return nil, fmt.Errorf("index sources are invalid: %w", err)
 	}

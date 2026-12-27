@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gkoos/eris/internal/db"
 	"github.com/gkoos/eris/internal/embedding"
@@ -241,6 +242,8 @@ func TestStagedRebuildCarriesARetainedLocalItem(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "keep.stub"), []byte("ENCRYPTED"), 0o644); err != nil {
 		t.Fatalf("make the stub unreadable: %v", err)
 	}
+	// A changed modification time keeps a second staged run from taking the unchanged fast path.
+	setModTime(t, filepath.Join(root, "keep.stub"), time.Minute)
 
 	if _, err := InitRebuild(ctx, dbPath); err != nil {
 		t.Fatalf("init: %v", err)
@@ -252,11 +255,84 @@ func TestStagedRebuildCarriesARetainedLocalItem(t *testing.T) {
 	if len(resp.Sources) != 1 || resp.Sources[0].UnreadableFiles != 1 {
 		t.Fatalf("staged result = %+v, want the encrypted item reported", resp.Sources)
 	}
+	// Staging the same source again keeps the earlier retained copy instead of failing.
+	again, err := Index(ctx, IndexRequest{Sources: []indexer.Source{source}, DBPath: dbPath, Staged: true, Provider: provider, AttemptID: "attempt-docs-2"})
+	if err != nil {
+		t.Fatalf("second staged docs: %v", err)
+	}
+	if len(again.Sources) != 1 || again.Sources[0].UnreadableFiles != 1 {
+		t.Fatalf("second staged result = %+v, want the encrypted item reported", again.Sources)
+	}
 	if _, err := PublishRebuild(ctx, dbPath, []indexer.Source{source}); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	if countResults(t, dbPath, "alpha") != 1 || countResults(t, dbPath, "charlie") != 1 {
 		t.Fatal("the published replacement must keep the unreadable item's text and the readable sibling")
+	}
+}
+
+func TestStagedRebuildChangesASourceType(t *testing.T) {
+	ctx := context.Background()
+	root := writeNotesFolder(t, map[string]string{"a.md": "# A\n\nalpha words", "extra.md": "# Extra\n\ncharlie words"})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	provider := embeddingtest.New(8)
+	folder := indexer.Source{ID: "docs", Type: indexer.TypeFolder, Folder: root}
+	if _, err := Index(ctx, IndexRequest{Sources: []indexer.Source{folder}, DBPath: dbPath, Provider: provider}); err != nil {
+		t.Fatalf("seed index: %v", err)
+	}
+	file := indexer.Source{ID: "docs", Type: indexer.TypeFile, Folder: filepath.Join(root, "a.md")}
+
+	if _, err := InitRebuild(ctx, dbPath); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if _, err := Index(ctx, IndexRequest{Sources: []indexer.Source{file}, DBPath: dbPath, Staged: true, Provider: provider, AttemptID: "attempt-file"}); err != nil {
+		t.Fatalf("staged file source: %v", err)
+	}
+	if _, err := PublishRebuild(ctx, dbPath, []indexer.Source{file}); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if state := sourceStateOf(t, dbPath, "docs"); state.Type != indexer.TypeFile {
+		t.Fatalf("state type = %q, want file", state.Type)
+	}
+	if countResults(t, dbPath, "alpha") != 1 || countResults(t, dbPath, "charlie") != 0 {
+		t.Fatal("the published replacement must hold only the configured single file")
+	}
+}
+
+func TestPublishRefusesAStagedSourceWhoseTypeChanged(t *testing.T) {
+	ctx := context.Background()
+	_, _, dbPath, sources := stagedFolderFixture(t)
+	provider := embeddingtest.New(8)
+	if _, err := InitRebuild(ctx, dbPath); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	for i, source := range sources {
+		if _, err := Index(ctx, IndexRequest{Sources: []indexer.Source{source}, DBPath: dbPath, Staged: true, Provider: provider, AttemptID: "attempt-" + string(rune('a'+i))}); err != nil {
+			t.Fatalf("staged %s: %v", source.ID, err)
+		}
+	}
+
+	// The configuration now calls "a" a single file, while its staged result was read as a
+	// folder: publishing must refuse and leave the replacement exactly as it was.
+	changed := []indexer.Source{{ID: "a", Type: indexer.TypeFile, Folder: filepath.Join(sources[0].Folder, "a.md")}, sources[1]}
+	if _, err := PublishRebuild(ctx, dbPath, changed); err == nil || !strings.Contains(err.Error(), "staged as folder") || !strings.Contains(err.Error(), "configured as file") {
+		t.Fatalf("publish error = %v, want the type mismatch named", err)
+	}
+	if countResults(t, dbPath, "alpha") != 1 || countResults(t, dbPath, "bravo") != 1 {
+		t.Fatal("a refused publish must leave the live index as it was")
+	}
+	stagedPath, _ := db.StagedPath(dbPath)
+	if _, err := os.Stat(stagedPath); err != nil {
+		t.Fatalf("a refused publish must keep the replacement: %v", err)
+	}
+
+	// The replacement was not touched, so publishing it with the original configuration
+	// still works.
+	if _, err := PublishRebuild(ctx, dbPath, sources); err != nil {
+		t.Fatalf("publish with the original sources: %v", err)
+	}
+	if countResults(t, dbPath, "alpha") != 1 || countResults(t, dbPath, "bravo") != 1 {
+		t.Fatal("the untouched replacement must publish both sources")
 	}
 }
 

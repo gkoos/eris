@@ -285,3 +285,38 @@ func TestStagedRebuildFillsEachSourceWithItsOwnCredentials(t *testing.T) {
 		t.Fatalf("confluence results = %v, want the crawled page", ids)
 	}
 }
+
+func TestRemoveSourceRefusesStagedRebuildFlags(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	configPath, dbPath, _ := stagedConfigFile(t)
+	app := newTestApp(t)
+	runJSON(t, app, "index", "--config", configPath, "--json")
+
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"init", []string{"--rebuild-init"}},
+		{"publish", []string{"--rebuild-publish"}},
+		{"discard", []string{"--rebuild-discard"}},
+		{"staged", []string{"--staged", "--only", "a"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"index", "--config", configPath, "--remove-source", "a"}, tc.args...)
+			var exit int
+			stderr := captureStderr(t, func() { exit = app.Run(args) })
+			if exit != exitCodeInvalidUsage || !strings.Contains(stderr, "--remove-source") {
+				t.Fatalf("exit = %d, stderr = %q, want a --remove-source refusal", exit, stderr)
+			}
+		})
+	}
+
+	// Neither the documents nor the index were touched by the refused commands.
+	if ids := queryDocumentIDs(t, app, dbPath, "alpha"); len(ids) != 1 || ids[0] != "a/a.md" {
+		t.Fatalf("documents after refused removals = %v, want the indexed source intact", ids)
+	}
+	if _, err := os.Stat(dbPath + ".rebuild"); !os.IsNotExist(err) {
+		t.Fatalf("a refused --rebuild-init must not create a replacement, got %v", err)
+	}
+}

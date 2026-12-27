@@ -76,6 +76,44 @@ func TestCopyRetainedDocumentsCarriesOnlyTheNamedDocumentsAndVectors(t *testing.
 	}
 }
 
+func TestCopyRetainedDocumentsLeavesDocumentsTheReplacementHolds(t *testing.T) {
+	ctx := context.Background()
+	livePath := filepath.Join(t.TempDir(), "live.db")
+	live, err := Open(livePath)
+	if err != nil {
+		t.Fatalf("open live: %v", err)
+	}
+	if err := Migrate(ctx, live); err != nil {
+		t.Fatalf("migrate live: %v", err)
+	}
+	doc, chunks := documentWithSections("docs/kept.md", "docs", "kept text")
+	if _, _, err := UpsertDocumentWithChunks(ctx, live, doc, chunks, ""); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if err := live.Close(); err != nil {
+		t.Fatalf("close live: %v", err)
+	}
+
+	staged := newTestDatabase(t)
+	if copied, err := CopyRetainedDocuments(ctx, staged, livePath, []string{"docs/kept.md"}, ""); err != nil || copied != 1 {
+		t.Fatalf("first copy = %d, %v, want one document", copied, err)
+	}
+	// A staged source refreshed again retains the document the replacement already holds.
+	if copied, err := CopyRetainedDocuments(ctx, staged, livePath, []string{"docs/kept.md"}, ""); err != nil || copied != 0 {
+		t.Fatalf("second copy = %d, %v, want nothing copied again", copied, err)
+	}
+
+	var documents, sections, chunkCount, fts int
+	if err := staged.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM documents), (SELECT COUNT(*) FROM sections), (SELECT COUNT(*) FROM chunks),
+		(SELECT COUNT(*) FROM chunks_fts)`).Scan(&documents, &sections, &chunkCount, &fts); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if documents != 1 || sections != 1 || chunkCount != 1 || fts != 1 {
+		t.Fatalf("documents=%d sections=%d chunks=%d fts=%d, want one of each", documents, sections, chunkCount, fts)
+	}
+}
+
 func TestDocumentIDsUnderFindsTheDocumentsAtOrBelowAGap(t *testing.T) {
 	ctx := context.Background()
 	database := newTestDatabase(t)

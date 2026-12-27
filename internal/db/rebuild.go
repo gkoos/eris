@@ -123,9 +123,10 @@ func RemoveDatabaseFiles(path string) error {
 // CopyRetainedDocuments carries the documents with the given ids, with their sections,
 // chunks, full-text rows and vectors named embeddingName, from the live index at livePath
 // into dst. A rebuild uses it for items that could not be read this time: a missing
-// result is not evidence of deletion, so their last indexed version is kept. It returns
-// how many documents were copied. A live index that is absent, unreadable or written by
-// another schema version holds nothing that can be carried over, and copies none.
+// result is not evidence of deletion, so their last indexed version is kept. A document
+// dst already holds is left as it is, so a staged source can be refreshed more than once.
+// It returns how many documents were copied. A live index that is absent, unreadable or
+// written by another schema version holds nothing that can be carried over, and copies none.
 func CopyRetainedDocuments(ctx context.Context, dst *sql.DB, livePath string, ids []string, embeddingName string) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
@@ -181,8 +182,17 @@ func CopyRetainedDocuments(ctx context.Context, dst *sql.DB, livePath string, id
 		}
 	}
 
-	const retainedChunks = `SELECT id FROM live.chunks WHERE document_id IN (SELECT id FROM temp.retained_ids)`
-	copied, err := execCount(ctx, tx, `INSERT INTO main.documents SELECT * FROM live.documents WHERE id IN (SELECT id FROM temp.retained_ids)`)
+	// A document the replacement already holds is left as it is: a staged source refreshed
+	// again retains the complete copy an earlier run staged.
+	if _, err := conn.ExecContext(ctx, `CREATE TEMP TABLE copied_ids (id TEXT PRIMARY KEY)`); err != nil {
+		return 0, fmt.Errorf("stage copied ids: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO temp.copied_ids(id) SELECT id FROM temp.retained_ids WHERE id NOT IN (SELECT id FROM main.documents)`); err != nil {
+		return 0, fmt.Errorf("select retained ids to copy: %w", err)
+	}
+
+	const copiedChunks = `SELECT id FROM live.chunks WHERE document_id IN (SELECT id FROM temp.copied_ids)`
+	copied, err := execCount(ctx, tx, `INSERT INTO main.documents SELECT * FROM live.documents WHERE id IN (SELECT id FROM temp.copied_ids)`)
 	if err != nil {
 		return 0, fmt.Errorf("copy retained documents: %w", err)
 	}
@@ -191,15 +201,18 @@ func CopyRetainedDocuments(ctx context.Context, dst *sql.DB, livePath string, id
 		query string
 		args  []any
 	}{
-		{"sections", `INSERT INTO main.sections SELECT * FROM live.sections WHERE document_id IN (SELECT id FROM temp.retained_ids)`, nil},
-		{"chunks", `INSERT INTO main.chunks SELECT * FROM live.chunks WHERE document_id IN (SELECT id FROM temp.retained_ids)`, nil},
-		{"full-text rows", `INSERT INTO main.chunks_fts(chunk_id, text, title, section) SELECT chunk_id, text, title, section FROM live.chunks_fts WHERE chunk_id IN (` + retainedChunks + `)`, nil},
-		{"vectors", `INSERT INTO main.embeddings SELECT * FROM live.embeddings WHERE name = ? AND chunk_id IN (` + retainedChunks + `)`, []any{embeddingName}},
+		{"sections", `INSERT INTO main.sections SELECT * FROM live.sections WHERE document_id IN (SELECT id FROM temp.copied_ids)`, nil},
+		{"chunks", `INSERT INTO main.chunks SELECT * FROM live.chunks WHERE document_id IN (SELECT id FROM temp.copied_ids)`, nil},
+		{"full-text rows", `INSERT INTO main.chunks_fts(chunk_id, text, title, section) SELECT chunk_id, text, title, section FROM live.chunks_fts WHERE chunk_id IN (` + copiedChunks + `)`, nil},
+		{"vectors", `INSERT INTO main.embeddings SELECT * FROM live.embeddings WHERE name = ? AND chunk_id IN (` + copiedChunks + `)`, []any{embeddingName}},
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement.query, statement.args...); err != nil {
 			return 0, fmt.Errorf("copy retained %s: %w", statement.name, err)
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE temp.copied_ids`); err != nil {
+		return 0, fmt.Errorf("clear copied ids: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DROP TABLE temp.retained_ids`); err != nil {
 		return 0, fmt.Errorf("clear retained ids: %w", err)
@@ -291,4 +304,31 @@ func ReplaceDatabase(livePath string, stagedPath string) error {
 	}
 
 	return nil
+}
+
+// RemoveDocumentsOfOtherSources deletes every document whose source is not in sourceIDs,
+// with its sections, chunks, full-text rows and vectors, in the caller's transaction. A
+// staged rebuild uses it at publish to drop sources the configuration no longer holds.
+func RemoveDocumentsOfOtherSources(ctx context.Context, database Executor, sourceIDs []string) (int64, error) {
+	if isNilHandle(database) {
+		return 0, fmt.Errorf("database is nil")
+	}
+	if len(sourceIDs) == 0 {
+		return 0, fmt.Errorf("at least one source id is required")
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(sourceIDs)), ",")
+	args := make([]any, 0, len(sourceIDs))
+	for _, id := range sourceIDs {
+		args = append(args, strings.TrimSpace(id))
+	}
+
+	var deleted int64
+	err := withTransaction(ctx, database, func(tx *sql.Tx) error {
+		var err error
+		deleted, err = deleteDocumentsInTx(ctx, tx, "source_id NOT IN ("+placeholders+")", args...)
+
+		return err
+	})
+
+	return deleted, err
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -79,9 +80,9 @@ func InitRebuild(ctx context.Context, dbPath string) (*RebuildInitResponse, erro
 
 // PublishRebuild validates the replacement a staged rebuild filled and switches it in,
 // under the exclusive index lock. Every configured source must hold a committed result in
-// the replacement, and its vectors must come from one embedding identity. A replacement
-// that fails validation stays where it is and the live index is untouched; a successful
-// publish leaves no replacement behind.
+// the replacement, with the type the configuration gives it, and its vectors must come
+// from one embedding identity. A replacement that fails validation stays where it is and
+// the live index is untouched; a successful publish leaves no replacement behind.
 func PublishRebuild(ctx context.Context, dbPath string, sources []indexer.Source) (*RebuildPublishResponse, error) {
 	dbPath = strings.TrimSpace(dbPath)
 	if dbPath == "" {
@@ -125,13 +126,13 @@ func PublishRebuild(ctx context.Context, dbPath string, sources []indexer.Source
 	if err != nil {
 		return nil, err
 	}
-	held := make(map[string]bool, len(states))
+	staged := make(map[string]db.SourceState, len(states))
 	for _, state := range states {
-		held[state.SourceID] = true
+		staged[state.SourceID] = state
 	}
 	var missing []string
 	for _, id := range ids {
-		if !held[id] {
+		if _, ok := staged[id]; !ok {
 			missing = append(missing, id)
 		}
 	}
@@ -139,22 +140,21 @@ func PublishRebuild(ctx context.Context, dbPath string, sources []indexer.Source
 		return nil, fmt.Errorf("the staged rebuild is incomplete: no result for source %s; fill it with: eris index --config <file> --only %s --staged", strings.Join(missing, ", "), missing[0])
 	}
 
-	// A source dropped from the configuration after it was staged must not come back
-	// with the replacement.
-	configured := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		configured[id] = true
-	}
-	for _, state := range states {
-		if configured[state.SourceID] {
+	// A source whose configured type differs from the one its staged result was read with
+	// must not publish: the replacement would expose documents of the old kind.
+	var mismatched []string
+	for _, source := range sources {
+		id := strings.TrimSpace(source.ID)
+		expected := expectedSourceType(source)
+		if expected == "" {
 			continue
 		}
-		if _, err := db.RemoveSourceDocuments(ctx, database, state.SourceID); err != nil {
-			return nil, fmt.Errorf("remove the staged source %q: %w", state.SourceID, err)
+		if state := staged[id]; state.Type != expected {
+			mismatched = append(mismatched, fmt.Sprintf("%s (staged as %s, configured as %s)", id, state.Type, expected))
 		}
 	}
-	if err := db.DeleteSourceStatesNotIn(ctx, database, ids); err != nil {
-		return nil, err
+	if len(mismatched) > 0 {
+		return nil, fmt.Errorf("the staged rebuild does not match the configured source types: %s; run --rebuild-init and fill every source again", strings.Join(mismatched, ", "))
 	}
 
 	manifest, err := db.EmbeddingManifest(ctx, database)
@@ -163,6 +163,19 @@ func PublishRebuild(ctx context.Context, dbPath string, sources []indexer.Source
 	}
 	if len(manifest.Names) > 1 {
 		return nil, fmt.Errorf("the staged rebuild holds vectors from more than one embedding identity (%s); fill every source with the same embedding settings", strings.Join(manifest.Names, ", "))
+	}
+
+	// Every check above only reads. Dropping staged sources the configuration no longer
+	// lists happens in one transaction, so a failed publish leaves the replacement as it
+	// was.
+	if err := db.InTransaction(ctx, database, func(tx *sql.Tx) error {
+		if _, err := db.RemoveDocumentsOfOtherSources(ctx, tx, ids); err != nil {
+			return err
+		}
+
+		return db.DeleteSourceStatesNotIn(ctx, tx, ids)
+	}); err != nil {
+		return nil, fmt.Errorf("clean the replacement of unconfigured sources: %w", err)
 	}
 
 	if err := database.Close(); err != nil {
@@ -201,6 +214,24 @@ func DiscardRebuild(ctx context.Context, dbPath string) (*RebuildDiscardResponse
 	}
 
 	return &RebuildDiscardResponse{DBPath: dbPath, Discarded: exists}, nil
+}
+
+// expectedSourceType is the type the configuration says a source has: its explicit type,
+// or the one detected from a local path that exists. Empty means the configuration does
+// not say, so the type its staged result carries stands.
+func expectedSourceType(source indexer.Source) string {
+	if sourceType := strings.TrimSpace(source.Type); sourceType != "" {
+		return sourceType
+	}
+	folder := strings.TrimSpace(source.Folder)
+	if folder == "" {
+		return ""
+	}
+	if _, err := os.Stat(folder); err != nil {
+		return ""
+	}
+
+	return indexer.DetectType(folder)
 }
 
 // rebuildSourceIDs names the sources a staged rebuild publishes: one non-empty id each.

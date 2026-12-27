@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.10.0](https://github.com/gkoos/eris/compare/v1.9.0...v1.10.0) (2026-12-27)
+
+
+### Features
+
+* expose the indexed revision across queries and documents ([#106](https://github.com/gkoos/eris/issues/106)) ([48d62c1](https://github.com/gkoos/eris/commit/48d62c1800c145cb422447f40d8ce81bb0dafadb))
+
 ## [1.9.0](https://github.com/gkoos/eris/compare/v1.8.0...v1.9.0) (2026-12-27)
 
 

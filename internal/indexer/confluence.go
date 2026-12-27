@@ -89,7 +89,15 @@ func loadConfluence(ctx context.Context, source Source, chunkSize int, overlap i
 
 	for _, key := range keys {
 		page := result.Pages[key]
-		if page == nil || page.Status != confluence.PageFailed {
+		if page == nil {
+			continue
+		}
+		for _, cause := range page.DiscoveryErrors {
+			if cause != nil && confluence.IsSourceWideFailure(cause) {
+				return Corpus{}, fmt.Errorf("discovery on page %s failed: %w", key, cause)
+			}
+		}
+		if page.Status != confluence.PageFailed {
 			continue
 		}
 		cause := page.Err

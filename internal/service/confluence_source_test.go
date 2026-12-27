@@ -386,6 +386,36 @@ func TestConfluenceFailedSeedPreservesTheIndex(t *testing.T) {
 	}
 }
 
+func TestConfluenceRateLimitedCommentDiscoveryPreservesTheIndex(t *testing.T) {
+	api := newFakeConfluence(t)
+	api.setPage(1001, "Root", confADF("Root body text."))
+	api.addComment(1001, fakeConfluenceComment{
+		id: "c1", authorID: "u1", createdAt: "2026-01-07T08:00:00Z",
+		body: confADF("comment apricot text"),
+	})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	sources := confluenceSource("conf", api.seedURL(1001))
+	first, err := indexConfluence(t, api, sources, dbPath, nil)
+	if err != nil {
+		t.Fatalf("first index: %v", err)
+	}
+	host := strings.TrimPrefix(api.server.URL, "http://")
+	if got := readConfluenceDocument(t, dbPath, "conf/"+host+"/1001").Content; !strings.Contains(got, "comment apricot text") {
+		t.Fatalf("first content = %q, want the comment indexed", got)
+	}
+
+	api.failComments[1001] = http.StatusTooManyRequests
+	if _, err := indexConfluence(t, api, sources, dbPath, nil); err == nil {
+		t.Fatal("a rate-limited comment listing must fail the source")
+	}
+	if got := readConfluenceDocument(t, dbPath, "conf/"+host+"/1001").Content; !strings.Contains(got, "comment apricot text") {
+		t.Fatalf("content = %q, want the indexed comment preserved", got)
+	}
+	if state := sourceStateOf(t, dbPath, "conf"); state.CompletedAt != first.Sources[0].CompletedAt {
+		t.Fatalf("state = %+v, want the earlier committed result", state)
+	}
+}
+
 func TestConfluenceCommentDiscoveryFailureRetainsUnvisitedPages(t *testing.T) {
 	api := newFakeConfluence(t)
 	api.setPage(1001, "Root", confLinkADF("Linked ", 1002))

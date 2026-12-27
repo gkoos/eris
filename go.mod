@@ -3,7 +3,7 @@ module github.com/gkoos/eris
 go 1.26.12
 
 require (
-	github.com/gkoos/eris-connectors v1.4.1
+	github.com/gkoos/eris-connectors v1.4.2
 	github.com/glebarez/go-sqlite v1.23.0
 	github.com/klippa-app/go-pdfium v1.22.0
 	github.com/spf13/viper v1.21.0

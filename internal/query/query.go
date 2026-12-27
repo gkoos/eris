@@ -56,17 +56,20 @@ type Request struct {
 }
 
 type Result struct {
-	Rank          int    `json:"rank"`
-	ChunkID       string `json:"chunkId"`
-	DocumentID    string `json:"documentId"`
-	PageID        string `json:"pageId"`
-	Title         string `json:"title"`
-	LocalPath     string `json:"localPath"`
-	SpaceKey      string `json:"spaceKey"`
-	SourceID      string `json:"sourceId"`
-	SourceType    string `json:"sourceType"`
-	SourceURL     string `json:"sourceUrl"`
-	CanonicalURL  string `json:"canonicalUrl,omitempty"`
+	Rank         int    `json:"rank"`
+	ChunkID      string `json:"chunkId"`
+	DocumentID   string `json:"documentId"`
+	PageID       string `json:"pageId"`
+	Title        string `json:"title"`
+	LocalPath    string `json:"localPath"`
+	SpaceKey     string `json:"spaceKey"`
+	SourceID     string `json:"sourceId"`
+	SourceType   string `json:"sourceType"`
+	SourceURL    string `json:"sourceUrl"`
+	CanonicalURL string `json:"canonicalUrl,omitempty"`
+	// Revision is the source-native revision the document was indexed at: a github blob
+	// id, a page version, or a modification time.
+	Revision      string `json:"revision,omitempty"`
 	ChunkText     string `json:"chunkText"`
 	BaseChunkText string `json:"baseChunkText,omitempty"`
 	ChunkIndex    int    `json:"chunkIndex"`
@@ -388,6 +391,7 @@ func fuseWithCandidates(req Request, lexical, vector []db.Candidate) ([]Result, 
 			SourceType:   c.SourceType,
 			SourceURL:    c.SourceURL,
 			CanonicalURL: c.CanonicalURL,
+			Revision:     db.IndexedRevision(c.BlobSHA, c.Version, c.LastModifiedAt),
 			ChunkText:    c.ChunkText,
 			ChunkIndex:   c.ChunkIndex,
 			Section:      c.Section,

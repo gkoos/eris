@@ -24,16 +24,19 @@ var (
 
 // DocumentInfo identifies a stored document.
 type DocumentInfo struct {
-	ID           string           `json:"documentId"`
-	PageID       string           `json:"pageId"`
-	Title        string           `json:"title"`
-	SourceID     string           `json:"sourceId"`
-	SourceType   string           `json:"sourceType"`
-	SpaceKey     string           `json:"spaceKey,omitempty"`
-	LocalPath    string           `json:"localPath"`
-	SourceURL    string           `json:"sourceUrl,omitempty"`
-	CanonicalURL string           `json:"canonicalUrl,omitempty"`
-	Metadata     DocumentMetadata `json:"metadata,omitzero"`
+	ID           string `json:"documentId"`
+	PageID       string `json:"pageId"`
+	Title        string `json:"title"`
+	SourceID     string `json:"sourceId"`
+	SourceType   string `json:"sourceType"`
+	SpaceKey     string `json:"spaceKey,omitempty"`
+	LocalPath    string `json:"localPath"`
+	SourceURL    string `json:"sourceUrl,omitempty"`
+	CanonicalURL string `json:"canonicalUrl,omitempty"`
+	// Revision is the source-native revision the document was indexed at: a github blob
+	// id, a page version, or a modification time.
+	Revision string           `json:"revision,omitempty"`
+	Metadata DocumentMetadata `json:"metadata,omitzero"`
 }
 
 // SectionSummary names one section of a document. Chars counts Unicode code points.
@@ -126,6 +129,7 @@ func documentInfo(doc db.DocumentRecord) DocumentInfo {
 		LocalPath:    doc.LocalPath,
 		SourceURL:    doc.SourceURL,
 		CanonicalURL: doc.CanonicalURL,
+		Revision:     db.IndexedRevision(doc.BlobSHA, doc.Version, doc.LastModifiedAt),
 		Metadata:     doc.Metadata(),
 	}
 }

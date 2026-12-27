@@ -1,5 +1,24 @@
 package db
 
+import (
+	"strconv"
+	"strings"
+)
+
+// IndexedRevision returns the source-native revision a document was indexed at: a github
+// blob id when the source recorded one, otherwise the page version, otherwise the
+// modification time. It is empty when the source reported none.
+func IndexedRevision(blobSHA string, version int, lastModifiedAt string) string {
+	if blob := strings.TrimSpace(blobSHA); blob != "" {
+		return blob
+	}
+	if version > 0 {
+		return strconv.Itoa(version)
+	}
+
+	return strings.TrimSpace(lastModifiedAt)
+}
+
 // DocumentMetadata is the crawler metadata of a document as callers see it. The index
 // stores an unreported value as an empty string or zero, which cannot be told apart from
 // a reported zero, so every field is omitted at its zero value: an absent field means

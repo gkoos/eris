@@ -794,6 +794,42 @@ func TestRunRejectsMixedEmbeddingIdentities(t *testing.T) {
 	}
 }
 
+func TestQueryResultsCarryTheIndexedRevision(t *testing.T) {
+	database := setupQueryTestDB(t)
+	ctx := context.Background()
+
+	docs := []db.DocumentRecord{
+		{ID: "github/a", PageID: "a", Title: "GitHub Doc", SourceID: "github", SourceType: "github", LocalPath: "a.md", BlobSHA: "b6fc4c62", ContentHash: "h1"},
+		{ID: "wiki/b", PageID: "b", Title: "Wiki Doc", SourceID: "wiki", SourceType: "confluence", SpaceKey: "ENG", Version: 7, LastModifiedAt: "2026-01-01T00:00:00Z", ContentHash: "h2"},
+		{ID: "notes/c", PageID: "c", Title: "Local Doc", SourceID: "notes", SourceType: "folder", LocalPath: "c.md", LastModifiedAt: "2026-02-02T00:00:00Z", ContentHash: "h3"},
+	}
+	for i, doc := range docs {
+		doc.Sections = []db.SectionRecord{{Text: "text " + doc.Title}}
+		chunks := []db.ChunkRecord{{ID: doc.ID + ":000000", ChunkIndex: 0, Text: "revisiontoken " + doc.Title, ChunkHash: "rev" + string(rune('1'+i))}}
+		if _, _, err := db.UpsertDocumentWithChunks(ctx, database, doc, chunks, ""); err != nil {
+			t.Fatalf("upsert %s: %v", doc.ID, err)
+		}
+	}
+
+	response, err := RunWithFacets(ctx, database, nil, Request{Text: "revisiontoken", Mode: "lexical", TopK: 10, CandidateK: 10})
+	if err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	want := map[string]string{
+		"github/a": "b6fc4c62",
+		"wiki/b":   "7",
+		"notes/c":  "2026-02-02T00:00:00Z",
+	}
+	if len(response.Results) != len(want) {
+		t.Fatalf("results = %d, want %d", len(response.Results), len(want))
+	}
+	for _, result := range response.Results {
+		if result.Revision != want[result.DocumentID] {
+			t.Errorf("revision of %s = %q, want %q", result.DocumentID, result.Revision, want[result.DocumentID])
+		}
+	}
+}
+
 func setupQueryTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 

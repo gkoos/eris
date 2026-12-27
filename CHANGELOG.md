@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.1](https://github.com/gkoos/eris-connectors/compare/v1.4.0...v1.4.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **confluence:** resolve each page's space and guard malformed list items ([#13](https://github.com/gkoos/eris-connectors/issues/13)) ([5e3283c](https://github.com/gkoos/eris-connectors/commit/5e3283c56f0e8640a9419eeb0924704ef741fa09))
+
 ## [1.4.0](https://github.com/gkoos/eris-connectors/compare/v1.3.0...v1.4.0) (2026-12-27)
 
 

@@ -52,6 +52,9 @@ type Page struct {
 	ChildrenMacro bool
 	Err           error
 	Warnings      []string
+	// DiscoveryErrors holds the causes of failed comment, macro, child and attachment
+	// discovery, alongside Warnings, so a caller can classify them with IsSourceWideFailure.
+	DiscoveryErrors []error
 }
 
 // LinkSet groups the pages a page points at by how the link was found.
@@ -576,6 +579,7 @@ func (c *crawl) collectComments(ctx context.Context, client *Client, page *Page)
 	comments, err := client.GetPageComments(ctx, page.ID)
 	if err != nil {
 		page.Warnings = append(page.Warnings, fmt.Sprintf("comments fetch failed: %v", err))
+		page.DiscoveryErrors = append(page.DiscoveryErrors, err)
 		c.incomplete(fmt.Sprintf("comments of page %d of %s could not be read, so links in them were not followed", page.ID, page.Host))
 
 		return
@@ -600,6 +604,7 @@ func (c *crawl) collectAttachments(ctx context.Context, client *Client, page *Pa
 	attachments, err := client.GetPageAttachments(ctx, page.ID)
 	if err != nil {
 		page.Warnings = append(page.Warnings, fmt.Sprintf("attachments fetch failed: %v", err))
+		page.DiscoveryErrors = append(page.DiscoveryErrors, err)
 
 		return
 	}
@@ -617,6 +622,7 @@ func (c *crawl) collectMacroLinks(ctx context.Context, client *Client, page *Pag
 		ids, err := client.SearchPagesByCQL(ctx, cql)
 		if err != nil {
 			page.Warnings = append(page.Warnings, fmt.Sprintf("contentbylabel query failed: %v", err))
+			page.DiscoveryErrors = append(page.DiscoveryErrors, err)
 			c.incomplete(fmt.Sprintf("a contentbylabel query on page %d of %s failed, so its pages were not followed", page.ID, page.Host))
 			continue
 		}
@@ -633,6 +639,7 @@ func (c *crawl) collectChildren(ctx context.Context, client *Client, page *Page,
 	ids, err := client.GetPageChildIDs(ctx, page.ID)
 	if err != nil {
 		page.Warnings = append(page.Warnings, fmt.Sprintf("child page fetch failed: %v", err))
+		page.DiscoveryErrors = append(page.DiscoveryErrors, err)
 		c.incomplete(fmt.Sprintf("the children of page %d of %s could not be listed", page.ID, page.Host))
 
 		return

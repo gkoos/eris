@@ -579,6 +579,27 @@ func TestCrawlIncrementalSpaceLookupFailureWarnsAndFallsBack(t *testing.T) {
 	}
 }
 
+func TestCrawlKeepsDiscoveryErrorCauses(t *testing.T) {
+	site := newCrawlSite(t)
+	site.pages[1] = testPage{Title: "One", Version: 1, Body: adfDoc(adfText("one"))}
+	site.pages[2] = testPage{Title: "Two", Version: 1, Body: adfDoc(adfText("two"))}
+	site.fail["comments:1"] = http.StatusTooManyRequests
+	site.fail["children:2"] = http.StatusInternalServerError
+
+	res, err := Crawl(context.Background(), seededWith(t, site, true, 1, 2))
+	if err != nil {
+		t.Fatalf("crawl: %v", err)
+	}
+	one := res.Pages[PageKey(site.host(), 1)]
+	if len(one.DiscoveryErrors) != 1 || !IsSourceWideFailure(one.DiscoveryErrors[0]) {
+		t.Fatalf("page 1 discovery errors = %v, want the rate-limited comment listing kept as a source-wide cause", one.DiscoveryErrors)
+	}
+	two := res.Pages[PageKey(site.host(), 2)]
+	if len(two.DiscoveryErrors) != 1 || IsSourceWideFailure(two.DiscoveryErrors[0]) {
+		t.Fatalf("page 2 discovery errors = %v, want the child listing failure kept as a page-local cause", two.DiscoveryErrors)
+	}
+}
+
 func TestCrawlReachesEachPageOnceAcrossSeeds(t *testing.T) {
 	site := newCrawlSite(t)
 	site.pages[1] = testPage{Title: "One", Version: 1, Body: adfDoc(adfText("links:"), adfLink(2), adfLink(3))}

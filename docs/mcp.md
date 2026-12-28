@@ -264,11 +264,11 @@ Three of them bound each other:
 
 ### What is rejected, and what is silently defaulted
 
-Returned as a tool error: `group` set to anything but `document`; a negative `maxPerPage`, `depthMin`, `depthMax` or `embeddingDim`; `depthMin` greater than `depthMax`; an `updatedSince` that is neither an age (`30d`, `2w`, `12h`) nor a date; an unknown facet dimension (`unknown facet "x" (available: space, author, source)`).
+Returned as a tool error: `group` set to anything but `document`; an invalid `depthMin`, `depthMax` or `embeddingDim` (including `null` or a non-integer); a negative `maxPerPage`, `depthMin`, `depthMax` or `embeddingDim`; `depthMin` greater than `depthMax`; an `updatedSince` that is neither an age (`30d`, `2w`, `12h`) nor a date; an unknown facet dimension (`unknown facet "x" (available: space, author, source)`).
 
-Not rejected: values are coerced where they can be. A number or boolean sent as a string is parsed when it parses — `limit: "5"` is 5, `alpha: "0.4"` is 0.4, `seedOnly: "true"` is true — and a list accepts a comma-separated string as well as an array (`spaces: "ENG,OPS"`). When a value cannot be parsed, the argument silently falls back to its default: `limit: "ten"` behaves like `limit: 0`, which inherits `topK`; `alpha: "high"` behaves like `0.70`; `seedOnly: "yes"` behaves like `false`.
+Not rejected: values are coerced where they can be. A number or boolean sent as a string is parsed when it parses — `limit: "5"` is 5, `alpha: "0.4"` is 0.4, `seedOnly: "true"` is true — and a list accepts a comma-separated string as well as an array (`spaces: "ENG,OPS"`). For other arguments, an unparseable value silently falls back to its default: `limit: "ten"` behaves like `limit: 0`, which inherits `topK`; `alpha: "high"` behaves like `0.70`; `seedOnly: "yes"` behaves like `false`.
 
-One sharp edge: `depthMin` and `depthMax` treat a supplied but unparseable value — including `null` — as an explicit `0`, not as absent. `depthMax: 0` keeps only seed pages, so a typo there silently narrows a search to the crawl seeds. Send those two as numbers, and omit them to leave the bound open.
+For `depthMin`, `depthMax` and `embeddingDim`, integer strings such as `"5"` are accepted. Omit a depth bound to leave it open; `depthMax: 0` keeps only seed pages.
 
 A query that is empty or only whitespace returns an empty result set, not an error; a missing `query` (or a non-string one) is rejected. Whitespace is trimmed before matching.
 
@@ -607,7 +607,7 @@ Release builds stamp the binary through `ldflags`; the version is reported in th
 - **No results although `stats` counts documents:** a filter is excluding everything — `spaceKey` is an exact match (read the keys with `eris.list_spaces`), `updatedSince` is relative to now, and `depthMin: 1` drops seed pages. Also compare `stats.corpus.crawlCompletedAt` with `stats.corpus.indexedAt`: a later completion means the indexing run read a moving corpus. Neither timestamp can see a crawl that happened *after* indexing, so compare them with the crawler's current `metadata.json` to judge staleness.
 - **`facets` missing from a search payload:** only `eris.facets` always returns the block. A search omits it unless the call passes `facets`.
 - **A facet bucket sum that disagrees with `total`:** both numbers can be right. Author buckets count a page once per writer — creator and last modifier — so they sum above `total`; and the counts come from at most `candidateK` hits per channel, so they can fall short of the real match count. Raise `candidateK` to widen the counts; `topK` only changes how many rows are returned.
-- **A filter or limit had no effect:** a value that cannot be parsed falls back to its default, and `depthMin`/`depthMax` turn an unparseable one into an explicit `0` — see [Query semantics](#what-is-rejected-and-what-is-silently-defaulted).
+- **A filter or limit had no effect:** some arguments fall back to their defaults when they cannot be parsed. Invalid `depthMin`, `depthMax` and `embeddingDim` values return a tool error — see [Query semantics](#what-is-rejected-and-what-is-silently-defaulted).
 - **WSL + Windows binary:** use the Linux binary with a native Linux DB path — see the WSL note above.
 - **Tools not appearing in chat:** restart your MCP client after registration.
 

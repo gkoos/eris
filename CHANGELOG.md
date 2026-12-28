@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.12.0](https://github.com/gkoos/eris/compare/v1.11.0...v1.12.0) (2026-12-28)
+
+
+### Features
+
+* fold eris-connectors and eris-mcp into the eris repository ([#110](https://github.com/gkoos/eris/issues/110)) ([38e6dcc](https://github.com/gkoos/eris/commit/38e6dcc735523362178f6a5cfa6b70b84c0b2be7))
+
 ## [1.11.0](https://github.com/gkoos/eris/compare/v1.10.0...v1.11.0) (2026-12-27)
 
 

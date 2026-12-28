@@ -12,6 +12,8 @@ Source connectors for Eris. A connector discovers the items of a source and read
 
 The import path is `github.com/gkoos/eris/connectors/...`; `confluence` and `confluence/markdown` are also imported by [confluence2md](https://github.com/gkoos/confluence2md).
 
+See the [connector implementation guide](../docs/contributors/connectors.md) for a runnable adapter, wiring steps and contract tests.
+
 ## Deletion
 
 A listing says whether the scan was complete. Only a complete listing is evidence that an item absent from it was deleted. A source-wide failure is a `SourceError` and is reported apart from the failures of individual items.

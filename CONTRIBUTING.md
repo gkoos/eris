@@ -1,23 +1,25 @@
-# Contributing
+# Contributing to Eris
 
-Thanks for contributing.
+Start with the [development guide](docs/contributors/development.md) for the Go toolchain, local builds and a scratch index. Work on a branch and keep the change focused.
 
 ## Development workflow
 
-1. Run task lint.
-2. Run task test.
-3. Run task test:fuzz when touching query parsing.
-4. Run task build.
-5. Run task check:phase0 (while scaffolding milestones are active).
+From the repository root with [Task](https://taskfile.dev/) installed, run the following checks.
+
+```sh
+task build
+task lint
+task test
+```
+
+Use the [testing guide](docs/contributors/testing.md) to choose focused tests, fuzz targets and offline checks. For query parser changes run `task test:fuzz`. For embedding changes run `task smoke:vector`.
 
 ## Code style
 
-- Follow idiomatic Go formatting (gofmt).
-- Keep changes focused and minimal.
-- Add tests for behavior changes.
+Format Go changes with `gofmt` and add regression tests for behaviour changes. Use synthetic fixtures and keep credentials and local indexes out of commits. See the [architecture](docs/contributors/architecture.md), [connector](docs/contributors/connectors.md) and [extraction](docs/contributors/extraction.md) guides for extension points.
 
 ## Pull requests
 
-- Explain what changed and why.
-- Include test evidence.
-- Mention any follow-up items explicitly.
+Choose a [conventional title](docs/contributors/releases.md#write-a-useful-squash-title) such as `fix(query): preserve tied candidates`. Explain what changed and why, include test evidence, and identify any follow-up work, compatibility changes or rebuild requirements.
+
+[All contributor guides](docs/README.md#contributors)

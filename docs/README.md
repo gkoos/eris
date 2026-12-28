@@ -33,14 +33,17 @@ Start with [installation](users/installation.md) and the [offline tutorial](user
 
 ## Contributors
 
-Use the Go version specified in [go.mod](../go.mod). From the repository root, run `task build` to build both binaries and `task test` to run tests. See the [Taskfile](../Taskfile.yml) for local checks and the [CI workflow](../.github/workflows/ci.yml) for checks run on pull requests.
+[Set up a checkout](contributors/development.md), then [trace the write and read paths](contributors/architecture.md).
 
-| Area | Documentation and code |
-| --- | --- |
-| System overview | [Platform](platform.md) · [Architecture and data flow](architecture.md) · [MCP integration decision](mcp-integration-decision.md) |
-| Entry points | [CLI](../cmd/eris/) · [MCP server](../cmd/eris-mcp/README.md) · [Public Go API](../pkg/indexerapi/) |
-| Ingestion | [Connector contracts](../connectors/README.md) · [Extraction](../internal/extract/) · [Indexing](../internal/indexer/) |
-| Storage and retrieval | [Database](../internal/db/) · [Query engine](../internal/query/) · [Vector benchmarks](performance.md) |
-| Delivery | [Contributing](../CONTRIBUTING.md) · [Release Please](../.github/workflows/release-please.yml) · [Publishing binaries](../.github/workflows/release.yml) · [Build targets](../.goreleaser.yaml) · [Draft support matrix](support-matrix.md) |
+| Task | Guide | Related material |
+| --- | --- | --- |
+| Add a source | [Connector contract and runnable adapter](contributors/connectors.md) | [Source lifecycle](integrators/source-lifecycle.md) |
+| Support a format | [Document extraction](contributors/extraction.md) | [Current readers](../internal/extract/) |
+| Change persistence | [SQLite schema and publication](contributors/storage.md) | [Metadata](metadata.md) |
+| Change search | [Retrieval and ranking](contributors/retrieval.md) | [Vector benchmarks](performance.md) |
+| Verify a change | [Tests, fixtures and CI](contributors/testing.md) | [Contribution guidelines](../CONTRIBUTING.md) |
+| Prepare a release | [Versioning and publication](contributors/releases.md) | [Build targets](../.goreleaser.yaml) · [Draft support matrix](support-matrix.md) |
+
+For wider context, see the [platform overview](platform.md), [MCP integration decision](mcp-integration-decision.md) and [server entry point](../cmd/eris-mcp/README.md).
 
 [Back to Eris](../README.md)

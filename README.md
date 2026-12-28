@@ -122,10 +122,10 @@ Start the server and ask your assistant to search Eris for “deployment”. The
 | --- | --- |
 | Search my documents | [User guides](docs/README.md#users) · [Configuration](docs/users/configuration.md) · [Troubleshooting](docs/users/troubleshooting.md) |
 | Integrate Eris | [Integration guides](docs/README.md#integrators) · [Go API](docs/integrators/go-api.md) · [CLI JSON contracts](docs/integrators/json-contracts.md) |
-| Work on Eris | [Contributor guides](docs/README.md#contributors) · [Architecture](docs/architecture.md) · [Connectors](connectors/README.md) |
+| Work on Eris | [Contributor guides](docs/README.md#contributors) · [Architecture](docs/contributors/architecture.md) · [Connectors](docs/contributors/connectors.md) |
 
 ## Contributing and licence
 
-See the [development workflow](docs/README.md#contributors) and [contribution guidelines](CONTRIBUTING.md). Eris is available under the [MIT licence](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies.
+See the [development workflow](docs/contributors/development.md) and [contribution guidelines](CONTRIBUTING.md). Eris is available under the [MIT licence](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies.
 
 Eris was formerly called `confluence2md-indexer`. Since v1.6.0 the CLI is named `eris`.

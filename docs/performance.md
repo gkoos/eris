@@ -2,7 +2,7 @@
 
 What a vector query costs, where that time goes, and which levers are worth pulling.
 The figures below are measured, not estimated; the command to reproduce them is at the
-end. For how the query pipeline fits together, see [Architecture and data flow](architecture.md#query-command-flow).
+end. For how the query pipeline fits together, see [Retrieval and ranking](contributors/retrieval.md).
 
 ## How a vector query runs
 
@@ -124,4 +124,3 @@ dominated setup by an order of magnitude.
 
 Benchmarks do not run in CI; they describe a single machine and are meant for relative
 comparison, not as absolute guarantees.
-

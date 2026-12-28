@@ -21,15 +21,15 @@ Start with [installation](users/installation.md) and the [offline tutorial](user
 
 ## Integrators
 
-Choose an interface according to what your application needs to do.
+[Choose an interface and build the sample index](integrators/overview.md) before trying the examples.
 
-| Interface | Use it for | Read next |
+| Task | Guide | Reference |
 | --- | --- | --- |
-| CLI | Run indexing jobs, refresh individual sources and consume JSON from any language | [Commands and examples](usage.md) · [Output contracts](output-reference.md) |
-| Go | Search, read documents and sections, inspect statistics and check committed source state in process | [Go examples](usage.md#go-api) · [Public package](../pkg/indexerapi/) |
-| MCP | Let an AI client search and retrieve content over stdio | [Tools](mcp.md#tools) · [Response reference](mcp.md#response-reference) |
-
-For an indexing job, read about [source scope](usage.md#several-sources-in-one-index) before selecting a subset. Check the process exit code as well as [progress events](output-reference.md#progress-events-index---progress). A freshness check can fail after the index has been written.
+| Read an index in process | [Go API](integrators/go-api.md) | [Public package](../pkg/indexerapi/) |
+| Automate CLI calls | [JSON contracts and payloads](integrators/json-contracts.md) | [Field definitions](output-reference.md) |
+| Schedule multiple writers | [Source lifecycle](integrators/source-lifecycle.md) | [Credential isolation](integrators/credentials.md) |
+| Handle interrupted runs | [Failure and retry decisions](integrators/failure-semantics.md) | [Reconcile an attempt](integrators/source-lifecycle.md#reconcile-a-lost-response) |
+| Implement an MCP client | [Tool calls and pagination](integrators/mcp-reference.md) | [Tool details](mcp.md#tools) |
 
 ## Contributors
 

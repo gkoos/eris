@@ -121,7 +121,7 @@ Start the server and ask your assistant to search Eris for “deployment”. The
 | I want to… | Start here |
 | --- | --- |
 | Search my documents | [User guides](docs/README.md#users) · [Configuration](docs/users/configuration.md) · [Troubleshooting](docs/users/troubleshooting.md) |
-| Integrate Eris | [Integration guides](docs/README.md#integrators) · [Go API](docs/usage.md#go-api) · [CLI JSON contracts](docs/output-reference.md) |
+| Integrate Eris | [Integration guides](docs/README.md#integrators) · [Go API](docs/integrators/go-api.md) · [CLI JSON contracts](docs/integrators/json-contracts.md) |
 | Work on Eris | [Contributor guides](docs/README.md#contributors) · [Architecture](docs/architecture.md) · [Connectors](connectors/README.md) |
 
 ## Contributing and licence

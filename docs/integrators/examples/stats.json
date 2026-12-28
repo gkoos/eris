@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "1",
+  "command": "stats",
+  "dbPath": "./shared.db",
+  "stats": {
+    "runs": 1,
+    "documents": 2,
+    "chunks": 2,
+    "embeddings": 2,
+    "vectorReady": true,
+    "vectorName": "bow-local:fnv1a@256",
+    "vectorCapability": "lexical",
+    "embeddingModels": [
+      {
+        "name": "bow-local:fnv1a@256",
+        "dimension": 256,
+        "chunks": 2
+      }
+    ],
+    "metadata": {
+      "documents": 2,
+      "withAuthors": 0,
+      "withLinks": 0,
+      "withAttachments": 0,
+      "withComments": 0,
+      "seeds": 0,
+      "nested": 0,
+      "hosts": 0
+    },
+    "sources": [
+      {
+        "id": "policy",
+        "type": "file",
+        "documents": 1,
+        "chunks": 1
+      },
+      {
+        "id": "team",
+        "type": "folder",
+        "documents": 1,
+        "chunks": 1
+      }
+    ]
+  }
+}

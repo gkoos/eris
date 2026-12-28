@@ -72,6 +72,8 @@ Follow the [installation guide](users/installation.md), then [connect and verify
 
 ## Tools
 
+For [client implementation guidance](integrators/mcp-reference.md), see tool result decoding, per-call settings and safe text pagination.
+
 Each tool is registered under two names that behave identically: the prefixed `eris.search`, `eris.list_spaces`, `eris.list_sources`, `eris.stats`, `eris.facets`, `eris.get_document` and `eris.get_section`, and the bare `search`, `list_spaces`, `list_sources`, `stats`, `facets`, `get_document` and `get_section`. The `tool` field of a response echoes the name the client called. The sections below use the `eris.*` names.
 
 ### `eris.search`
@@ -207,7 +209,7 @@ Read one whole section of a document: the heading a search result's chunk sits u
 
 Response fields: `schemaVersion`, `tool`, `dbPath`, `document`, `sectionIndex`, `breadcrumb` (omitted for text before the first heading), `content`, `offset`, `totalChars`, and `nextOffset` only while text remains.
 
-Character counts and offsets are Unicode code points, so a page never splits a character. An offset equal to `totalChars` returns empty `content`; a larger one, a negative value, a fractional number or a `maxChars` outside its range is an error. With `maxChars: 0` the response carries no text, and `nextOffset` is `0` when the document or section has any. An unknown `documentId` or `sectionIndex` is an error that says which to look up. Section indexes are only valid for the revision of the document that was indexed.
+Character counts and offsets are Unicode code points, so a page never splits a character. An offset equal to `totalChars` returns empty `content`; a larger one, a negative value, a fractional number or a `maxChars` outside its range is an error. With `maxChars: 0` the response carries no text, and `nextOffset` equals the requested offset if text remains. Stop after a metadata-only call to avoid a loop. An unknown `documentId` or `sectionIndex` is an error that says which to look up. Section indexes are only valid for the revision of the document that was indexed.
 
 ## Query semantics
 

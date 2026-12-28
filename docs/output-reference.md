@@ -1,5 +1,7 @@
 # Output Reference
 
+See [CLI contracts and complete sample payloads](integrators/json-contracts.md) for dispatch, parsing and progress handling.
+
 This document explains command output fields for `index`, `query`, and `stats`.
 
 It covers:
@@ -318,6 +320,8 @@ Note:
 - `effective-fusion` reflects mode-aware behavior (`lexical` mode shows `fusion=lexical`, `vector` mode shows `fusion=vector`).
 
 ## Stats Output
+
+For a single source, use [the committed source response](integrators/examples/source.json). It shares the stats command and schema version but returns a source field in place of the aggregate stats object. See [attempt reconciliation](integrators/source-lifecycle.md#reconcile-a-lost-response).
 
 ## Text Output (`stats`)
 

@@ -7,8 +7,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
-* fold eris-connectors and eris-mcp into the eris repository ([38e6dcc](https://github.com/gkoos/eris/commit/38e6dcc735523362178f6a5cfa6b70b84c0b2be7))
-* fold eris-connectors and eris-mcp into the eris repository ([0d7b556](https://github.com/gkoos/eris/commit/0d7b556fc5cbc1032dec19ced38a9d57a13a1b55))
+* fold eris-connectors and eris-mcp into the eris repository ([#110](https://github.com/gkoos/eris/issues/110)) ([38e6dcc](https://github.com/gkoos/eris/commit/38e6dcc735523362178f6a5cfa6b70b84c0b2be7))
 
 ## [1.11.0](https://github.com/gkoos/eris/compare/v1.10.0...v1.11.0) (2026-12-27)
 

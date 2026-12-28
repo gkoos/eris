@@ -88,8 +88,9 @@ jobs:
           check-latest: true
           cache: true
 
+      # cmd/eris only: the MCP server suite spawns processes and is run in the main test job.
       - name: Test the readers and the command
-        run: go test ./internal/extract/... ./internal/indexer/... ./cmd/...
+        run: go test ./internal/extract/... ./internal/indexer/... ./cmd/eris
 
   lint:
     name: Lint

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gkoos/eris-connectors/confluence"
-	"github.com/gkoos/eris-connectors/confluence/markdown"
+	"github.com/gkoos/eris/connectors/confluence"
+	"github.com/gkoos/eris/connectors/confluence/markdown"
 )
 
 // Crawl settings a direct confluence source uses when the caller sets none.

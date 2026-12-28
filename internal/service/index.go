@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gkoos/eris-connectors/confluence"
-	"github.com/gkoos/eris-connectors/github"
+	"github.com/gkoos/eris/connectors/confluence"
+	"github.com/gkoos/eris/connectors/github"
 	"github.com/gkoos/eris/internal/db"
 	"github.com/gkoos/eris/internal/embedding"
 	"github.com/gkoos/eris/internal/indexer"

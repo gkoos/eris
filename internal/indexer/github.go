@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/gkoos/eris-connectors/acquire"
-	"github.com/gkoos/eris-connectors/github"
+	"github.com/gkoos/eris/connectors/acquire"
+	"github.com/gkoos/eris/connectors/github"
 	"github.com/gkoos/eris/internal/extract"
 )
 

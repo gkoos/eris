@@ -11,7 +11,19 @@ Build a local SQLite index from [confluence2md](https://github.com/gkoos/conflue
 
 ## Part of the Eris Platform
 
-`eris` is the indexing and retrieval step of a local-first knowledge pipeline: feed it the output of [`confluence2md`](https://github.com/gkoos/confluence2md) or any folder of Markdown, text or supported documents, then connect [`eris-mcp`](https://github.com/gkoos/eris-mcp) to query the index from any AI client. See [docs/platform.md](docs/platform.md) for the full architecture.
+`eris` is the indexing and retrieval step of a local-first knowledge pipeline: feed it the output of [`confluence2md`](https://github.com/gkoos/confluence2md) or any folder of Markdown, text or supported documents, then connect [`eris-mcp`](docs/mcp.md) to query the index from any AI client. See [docs/platform.md](docs/platform.md) for the full architecture.
+
+## Repository Layout
+
+This repository holds the Eris toolchain. Releases ship both binaries under one version, in `eris_<version>_<os>_<arch>` and `eris-mcp_<version>_<os>_<arch>` archives with a shared `checksums.txt`.
+
+| Path | What it is |
+|---|---|
+| `cmd/eris` | The indexer and query CLI (`eris`) |
+| `cmd/eris-mcp` | The MCP server (`eris-mcp`); see [docs/mcp.md](docs/mcp.md) |
+| `connectors/` | Source connectors: local files, GitHub, Confluence and their shared types; see [connectors/README.md](connectors/README.md) |
+| `pkg/indexerapi` | The public API the MCP server reads an index through |
+| `docs/` | Platform, operations, output reference and query examples |
 
 Use it to:
 

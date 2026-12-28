@@ -7,7 +7,7 @@ Search local files, GitHub repositories and Confluence pages from your terminal,
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/gkoos/eris/blob/main/LICENSE)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/gkoos/eris)](https://github.com/gkoos/eris/blob/main/go.mod)
 
-[Documentation](docs/README.md) · [Download](https://github.com/gkoos/eris/releases) · [Query examples](docs/query-examples.md) · [MCP setup](docs/mcp.md)
+[Documentation](docs/README.md) · [Download](https://github.com/gkoos/eris/releases) · [Installation](docs/users/installation.md) · [Tutorial](docs/users/quickstart.md) · [Querying](docs/users/querying.md) · [MCP setup](docs/users/mcp.md)
 
 ## Try it with one document
 
@@ -69,7 +69,7 @@ Give each source a stable ID. These examples use separate databases so you can t
 | GitHub branch | `eris index --source docs:github=acme/handbook@main --db ./repo.db` |
 | Confluence Cloud | `eris index --source wiki:confluence=https://acme.atlassian.net/wiki/spaces/DOCS/pages/123/Page --db ./wiki.db` |
 
-For remote sources, see [GitHub authentication](docs/usage.md#indexing-a-github-repository-branch) and [Confluence authentication](docs/usage.md#indexing-a-confluence-site-directly). For local documents, check the [supported formats and extraction limits](docs/usage.md#documents).
+For remote sources, see [GitHub authentication](docs/users/sources.md#github) and [Confluence authentication](docs/users/sources.md#direct-confluence-cloud-crawl). For local documents, check the [supported formats and extraction limits](docs/usage.md#documents).
 
 To search across sources, include them in the same index command. For example, if you also have a Confluence export in `./output`, run the following.
 
@@ -78,7 +78,7 @@ eris index --source team=./notes --source archive=./output --db ./shared.db
 eris query --db ./shared.db --source team --q deployment
 ```
 
-**When refreshing a shared index**, a normal run removes sources omitted from the command. Use `--scoped` to refresh only the named sources, or `--only team` with [configured sources](config.example.yaml). See [multi-source indexing](docs/usage.md#several-sources-in-one-index).
+**When refreshing a shared index**, a normal run removes sources omitted from the command. Use `--scoped` to refresh only the named sources, or `--only team` with [configured sources](docs/users/configuration.md). See [multi-source indexing](docs/users/indexing.md).
 
 ## Choose a search mode
 
@@ -88,7 +88,7 @@ eris query --db ./shared.db --source team --q deployment
 | `vector` | Compares the query embedding with stored chunk embeddings. |
 | `hybrid` | Combines lexical and vector rankings. |
 
-The offline default, `bow-local`, hashes words into vectors. It relies on shared terms and cannot recognise synonyms. For semantic search, [configure an embedding provider](docs/embedding-providers.md). Use matching embedding settings for indexing and querying.
+The offline default, `bow-local`, hashes words into vectors. It relies on shared terms and cannot recognise synonyms. For semantic search, [configure an embedding provider](docs/users/embedding-providers.md). Use matching embedding settings for indexing and querying.
 
 ```sh
 eris query --db ./demo.db --q deployment --mode hybrid --group document --json
@@ -114,13 +114,13 @@ For VS Code, add the following server to `.vscode/mcp.json`. Replace the example
 }
 ```
 
-Start the server and ask your assistant to search Eris for “deployment”. The [MCP guide](docs/mcp.md) covers other clients, custom settings and tool responses.
+Start the server and ask your assistant to search Eris for “deployment”. The [MCP guide](docs/users/mcp.md) covers other clients, shared settings and verification.
 
 ## Documentation
 
 | I want to… | Start here |
 | --- | --- |
-| Search my documents | [User guides](docs/README.md#users) · [Configuration](docs/operations.md#configuration-file) · [Troubleshooting](docs/operations.md#common-issues) |
+| Search my documents | [User guides](docs/README.md#users) · [Configuration](docs/users/configuration.md) · [Troubleshooting](docs/users/troubleshooting.md) |
 | Integrate Eris | [Integration guides](docs/README.md#integrators) · [Go API](docs/usage.md#go-api) · [CLI JSON contracts](docs/output-reference.md) |
 | Work on Eris | [Contributor guides](docs/README.md#contributors) · [Architecture](docs/architecture.md) · [Connectors](connectors/README.md) |
 

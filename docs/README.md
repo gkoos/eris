@@ -6,18 +6,18 @@ The `eris` CLI builds and queries a local SQLite index. The [Go API](../pkg/inde
 
 ## Users
 
-Start with the [offline example](../README.md#try-it-with-one-document). Then choose your source and try a query against your own documents.
+Start with [installation](users/installation.md) and the [offline tutorial](users/quickstart.md). Both examples and expected results use the same two notes. You can then add a policy file and test a shared index.
 
-| Task | Guide |
-| --- | --- |
-| Install the CLI or server | [Release downloads](https://github.com/gkoos/eris/releases) · [Installation and first search](../README.md#try-it-with-one-document) |
-| Choose what to index | [Source types](usage.md#source-types) · [Local documents](usage.md#documents) · [Confluence exports](usage.md#input-contract) |
-| Read a remote source | [GitHub](usage.md#indexing-a-github-repository-branch) · [Confluence Cloud](usage.md#indexing-a-confluence-site-directly) |
-| Set defaults | [Configuration](operations.md#configuration-file) · [Example YAML](../config.example.yaml) · [CLI options](usage.md#cli-usage) |
-| Maintain a shared index | [Multiple sources](usage.md#several-sources-in-one-index) · [Rebuilds](operations.md#rebuild-strategy) · [Freshness and coverage](operations.md#index-freshness-and-coverage) |
-| Improve results | [Query examples](query-examples.md) · [Metadata and filters](metadata.md) · [Embedding providers](embedding-providers.md) |
-| Connect an assistant | [MCP setup and tools](mcp.md) · [MCP data flow](mcp-platform.md) |
-| Diagnose a problem | [Common issues](operations.md#common-issues) · [Sizing and limits](usage.md#limitations-and-sizing-guidance) |
+| Task | Guide | Details |
+| --- | --- | --- |
+| Pick inputs | [Five source types](users/sources.md) | [Document formats and limits](usage.md#documents) |
+| Set defaults | [Configuration](users/configuration.md) | [Annotated YAML](../config.example.yaml) |
+| Refresh one source or the whole index | [Indexing](users/indexing.md) | [CLI options](usage.md#cli-usage) |
+| Find a passage and read it | [Querying](users/querying.md) | [Examples](query-examples.md) · [Metadata](metadata.md) |
+| Choose local or hosted vectors | [Embedding providers](users/embedding-providers.md) | [Provider recipes and flags](embedding-providers.md) |
+| Connect an assistant | [MCP setup and verification](users/mcp.md) | [Tool reference](mcp.md#tools) · [Data flow](mcp-platform.md) |
+| Schedule updates and manage backups | [Operations](users/operations.md) | [Freshness](operations.md#index-freshness-and-coverage) · [Sizing](usage.md#limitations-and-sizing-guidance) |
+| Diagnose failures | [Troubleshooting](users/troubleshooting.md) | [Command output](output-reference.md) |
 
 ## Integrators
 

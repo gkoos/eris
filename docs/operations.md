@@ -1,8 +1,6 @@
-# Operations and Troubleshooting
+# Operations and troubleshooting
 
-This guide covers routine operations and common issues.
-
-For command output field definitions, see [output-reference.md](output-reference.md).
+For all source types, see [scheduling and recovery](users/operations.md) and [troubleshooting](users/troubleshooting.md). The workflow below uses a Confluence export. See the [output reference](output-reference.md) for automation.
 
 ## Typical Workflow
 
@@ -209,52 +207,7 @@ Recommendation:
 
 ## Configuration File
 
-`db` and `embedding` settings can be written once in an optional YAML file instead of on every command line.
-Copy `config.example.yaml` to `config.yaml` in the directory you run from, pass `--config <file>`, or name a
-file with `ERIS_CONFIG`. `config.yaml` is git-ignored, so it may hold a credential; the example is
-committed and must stay free of one.
-
-Release builds resolve a setting once, in this order:
-
-1. a flag you passed - presence counts, so a flag with an empty value still wins
-2. an environment variable set to a non-empty value
-3. a key present in the file
-4. the built-in default
-
-| file key | equivalent | notes |
-| --- | --- | --- |
-| `db.path` | `--db` | used by index, query and stats when `--db` is not passed; empty keeps the database inside the indexed folder |
-| `embedding.provider` | `--embedding` / `PROVIDER` | provider id |
-| `embedding.model` | `--embedding-model` / `MODEL` | model name |
-| `embedding.base_url` | `--embedding-base-url` / `BASE_URL` | endpoint base URL |
-| `embedding.path` | `--embedding-path` / `PATH` | path appended to the base URL |
-| `embedding.dimension` | `--embedding-dim` / `DIM` | vector size; it must match the index or the mismatch guard stops the query |
-| `embedding.api_key_env` | `--embedding-api-key-env` / `API_KEY_ENV` | name of the variable that holds the credential |
-| `embedding.api_key` | - | literal credential; set it only when a variable is not an option |
-| `embedding.auth_header`, `embedding.auth_scheme` | `AUTH_HEADER`, `AUTH_SCHEME` | auth decoration for gateways such as Azure OpenAI |
-| `embedding.headers`, `embedding.query_params` | `HEADERS`, `QUERY_PARAMS` | YAML lists of `key=value` entries |
-| `embedding.document_prefix`, `embedding.query_prefix` | `DOCUMENT_PREFIX`, `QUERY_PREFIX` | asymmetric prefixes for E5-style models |
-| `embedding.batch_size` | `BATCH_SIZE` | inputs per request |
-| `embedding.timeout` | `TIMEOUT` | duration with a unit, for example `45s` or `2m` |
-| `embedding.max_retries` | `MAX_RETRIES` | retries after the first attempt (`-1` disables them) |
-| `embedding.skip` | `--skip-embeddings` / `SKIP` | index text only and leave the vector channel empty |
-
-Rules worth knowing:
-
-- Credentials: name a variable with `api_key_env` (preferred) or store a literal `api_key`. Setting both is
-  rejected, because the winner would be ambiguous. An environment variable that is set but empty counts as
-  unset; to clear a value the file supplies, pass the flag with an empty value, for example
-  `--embedding-document-prefix ""`.
-- Format: keys are `snake_case`, durations carry a unit, and `headers` / `query_params` are YAML lists rather
-  than one comma-separated string. The format follows the file extension.
-- Unknown keys and malformed values fail with exit code 2 and name the offending key, so a typo cannot quietly
-  fall back to a default.
-- Only `db` and `embedding` are read from the file. Retrieval settings such as `--mode`, `--fusion`, `--top-k`
-  and pagination remain command-line flags.
-- `embedding.source` in index JSON output reports the layer that chose the provider id: `flag`, `env`, `config`
-  or `default`.
-- The file is optional. Tests and the offline smoke gate pin it to an empty file, so a developer's `config.yaml`
-  never changes what the gates observe.
+See the [configuration guide](users/configuration.md) for file discovery, path resolution, source definitions, embedding keys and query defaults. The [provider reference](embedding-providers.md#flag-and-environment-reference) maps flags to environment variables.
 
 ## Query Defaults
 
@@ -305,7 +258,7 @@ Query filters use the crawler metadata that indexing stores, so they narrow both
 lexical and the vector channel before ranking:
 
 ```sh
-# everything a person wrote or last touched, oldest first in the output
+# everything a person wrote or last touched, ranked by relevance
 eris query --db ./eris.db --q "release checklist" --author "Ada Lovelace"
 
 # the seed pages themselves, which are the entry points of a crawl
@@ -351,13 +304,13 @@ The full key and behaviour reference is in [metadata.md](metadata.md).
 ## CI and Release Notes
 
 - document readers are fuzzed for 30 seconds each in CI (`FuzzPackages`, `FuzzXMLBodies`, `FuzzRTF`) and
-  their tests run on Linux (amd64, arm64), Windows and macOS
+  their tests run on Linux (amd64, arm64) and Windows, with macOS included outside pull requests
 - a document reader that is improved does not re-read files on its own, because unchanged files
   are skipped by modification time; run `index --rebuild` once after upgrading to apply it
 - the first PDF read in a process starts the WebAssembly runtime (a few seconds on the first run
   of a machine, then a fraction of a second from the cache in the user cache folder under
   `eris/wasm`; an unwritable cache folder falls back to memory)
 
-- CI enforces minimum coverage via `task coverage:check`
+- `task coverage:check` is a local check. See the [CI workflow](../.github/workflows/ci.yml) for enforced checks.
 - release pipeline builds reproducible binaries across supported targets
 - support targets and gates are described in [support-matrix.md](support-matrix.md)

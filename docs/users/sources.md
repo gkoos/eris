@@ -1,0 +1,65 @@
+# Choose a source
+
+[Documentation](../README.md#users) · [First search](quickstart.md) · [Troubleshooting](troubleshooting.md)
+
+A source ID identifies a collection across runs. Keep it stable so filters and document IDs continue to work. Use a different ID for an unrelated collection. The examples below use separate databases.
+
+| Type | YAML fields besides `id` and `type` | What Eris reads |
+| --- | --- | --- |
+| `file` | `path` | One supported local file |
+| `folder` | `path` | Local notes and documents below a directory |
+| `confluence2md` | `path` | Export manifest and the pages it lists |
+| `github` | `repository`, `branch` | One repository branch at a resolved commit |
+| `confluence` | `seeds` | Confluence Cloud pages discovered from seed URLs |
+
+## Files and folders
+
+```sh
+eris index --source guide:file=./notes/deploy.txt --db ./guide.db
+eris index --source team:folder=./notes --db ./team.db
+```
+
+Use `file` to limit indexing to one document. A missing file fails the run and preserves the previous copy. A folder scan can remove documents when files disappear. Eris reads Markdown and plain text as well as PDF, Word, OpenDocument, PowerPoint, Excel and RTF. Check [extensions, limits and extraction warnings](../usage.md#documents) before importing a large collection.
+
+## Confluence exports
+
+```sh
+eris index --source archive:confluence2md=./output --db ./archive.db
+```
+
+Point to the directory containing `metadata.json` from [confluence2md](https://github.com/gkoos/confluence2md). Keep the relative page paths intact. An empty manifest or missing listed page can fail the source. Finish exporting before indexing.
+
+When the type is omitted, a new local source is detected from the path. A directory with `metadata.json` is treated as an export. Specify `folder` to read ordinary notes beside an unrelated manifest. See the [input contract](../usage.md#input-contract).
+
+## GitHub
+
+```sh
+eris index --source handbook:github=acme/handbook@main --db ./handbook.db
+```
+
+Replace `acme/handbook@main` with the owner, repository and branch. Public repositories can work anonymously. For private access or higher rate limits, provide `GITHUB_TOKEN` in the indexing process environment. Use `ERIS_GITHUB_API_URL` for a GitHub Enterprise API endpoint.
+
+No local clone is needed. Each run resolves one commit so a moving branch cannot mix revisions. Use `eris stats --source handbook --db ./handbook.db` to inspect the committed result. See [GitHub refresh behaviour](../usage.md#indexing-a-github-repository-branch).
+
+## Direct Confluence Cloud crawl
+
+Supply `CONFLUENCE_USERNAME` and `CONFLUENCE_TOKEN` through the process environment. Optional settings are `CONFLUENCE_AUTH_MODE` (`auto`, `classic` or `scoped`) and `CONFLUENCE_CLOUD_ID`. Keep credentials out of the YAML file.
+
+```yaml
+db:
+  path: ./wiki.db
+sources:
+  - id: wiki
+    type: confluence
+    seeds:
+      - https://acme.atlassian.net/wiki/spaces/DOCS/pages/123/Page
+      - https://acme.atlassian.net/wiki/spaces/DOCS/pages/456/Other
+```
+
+Replace both URLs with accessible pages. Save as `wiki.yaml` and run `eris index --config wiki.yaml --progress`. This crawls from the seeds on each run and renders in memory. No export directory is created. Check [discovery and failure behaviour](../usage.md#indexing-a-confluence-site-directly) when pages are missing.
+
+## Combine collections
+
+Use the [shared configuration example](configuration.md) to put multiple sources in one index. Anyone able to read that database can read the indexed text. Keep separate databases for audiences with different access rights.
+
+[Next: choose the scope of an update](indexing.md)

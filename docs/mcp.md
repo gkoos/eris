@@ -48,64 +48,27 @@ Configured `priors` and `source_weights` apply to every search and facets call, 
 
 ## Upgrading an Index
 
-This server is built from the same source as `eris` in this repository, which writes schema version 4: it stores each document's full text, its sections and the source-native revision it was indexed at, which `get_document` and `get_section` read. **An index written by an older schema is refused** and has to be rebuilt once, with a message naming the command:
+This server is built from the same source as `eris` in this repository, which writes schema version 4: it stores each document's full text, its sections and the source-native revision it was indexed at, which `get_document` and `get_section` read. **An index written by an older schema is refused** and has to be rebuilt once, using all original sources. For the [shared index example](users/configuration.md), run the following.
 
 ```bash
-eris index ./output --rebuild
+eris index --config team.yaml --rebuild
 ```
 
 ## Installation
 
-Download the binary for your platform from [Releases](../../releases) and place it somewhere on your `PATH`.
+Follow the [installation guide](users/installation.md), then [connect and verify your client](users/mcp.md). The client starts the server over stdio.
 
 ### VS Code
 
-Create or edit `.vscode/mcp.json` in your workspace:
-
-```json
-{
-  "servers": {
-    "eris": {
-      "type": "stdio",
-      "command": "eris-mcp",
-      "args": [],
-      "env": {
-        "ERIS_DB": "/path/to/eris.db"
-      }
-    }
-  }
-}
-```
-
-> `MCP: Add Server` in the Command Palette also works.
+[Workspace server configuration](users/mcp.md#vs-code)
 
 ### Claude Code
 
-```bash
-claude mcp add eris \
-  eris-mcp \
-  -e ERIS_DB=/path/to/eris.db
-```
-
-**WSL note:** Use the Linux binary, not the Windows `.exe` — the `.exe` does not inherit WSL environment variables. The DB path must be a native Linux path (e.g. `/home/user/eris.db`), not `/mnt/c/`, to avoid SQLite locking issues on NTFS mounts.
+[Register the stdio server](users/mcp.md#claude-code)
 
 ### Codex CLI
 
-Add to `~/.codex/config.json`:
-
-```json
-{
-  "mcpServers": {
-    "eris": {
-      "command": "eris-mcp",
-      "args": [],
-      "env": {
-        "ERIS_DB": "/path/to/eris.db"
-      }
-    }
-  }
-}
-```
+[Register Eris with Codex](users/mcp.md#codex-cli)
 
 ## Tools
 
@@ -610,5 +573,3 @@ Release builds stamp the binary through `ldflags`; the version is reported in th
 - **A filter or limit had no effect:** a value that cannot be parsed falls back to its default, and `depthMin`/`depthMax` turn an unparseable one into an explicit `0` — see [Query semantics](#what-is-rejected-and-what-is-silently-defaulted).
 - **WSL + Windows binary:** use the Linux binary with a native Linux DB path — see the WSL note above.
 - **Tools not appearing in chat:** restart your MCP client after registration.
-
-

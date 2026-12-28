@@ -145,48 +145,7 @@ and pages discovered through comments, children or macros are indexed like any o
 
 ### Configuration File
 
-`db` and `embedding` settings can also live in an optional YAML file, which keeps long command lines and
-credentials out of your shell history. Copy [`config.example.yaml`](../config.example.yaml) to `config.yaml` next
-to where you run the tool and edit it; `config.yaml` is git-ignored, so a credential never lands in the
-repository.
-
-```sh
-cp config.example.yaml config.yaml
-eris index ./output                        # reads ./config.yaml
-eris index ./output --config ~/eris.yaml   # or a file of your choosing
-```
-
-```yaml
-db:
-  path: ""                # empty keeps the database inside the indexed folder
-embedding:
-  provider: "openai-compatible"
-  model: "Qwen/Qwen3-Embedding-0.6B"
-  base_url: "https://api.siliconflow.com/v1"
-  dimension: 1024
-  api_key_env: "SILICONFLOW_API_KEY"   # or api_key: "sk-..."; set only one of the two
-```
-
-Precedence, highest first: **flag passed** > **environment variable set** > **key present in the file** >
-**built-in default**. Presence decides, not emptiness, so `--embedding-document-prefix ""` clears a value that
-the file supplies.
-
-| setting | flag | environment | file key |
-| --- | --- | --- | --- |
-| provider id | `--embedding` | `ERIS_EMBEDDING_PROVIDER` | `embedding.provider` |
-| base URL | `--embedding-base-url` | `ERIS_EMBEDDING_BASE_URL` | `embedding.base_url` |
-| index location | `--db` | - | `db.path` |
-
-- Without a file the tool behaves exactly as before: flags, environment variables and built-in defaults.
-  A missing `config.yaml` in the working directory is not an error, while a `--config` path that does not
-  exist is, because it names a file on purpose.
-- Unknown keys are rejected, so a typo never silently falls back to a default.
-- `embedding.source` in index output reports the layer that decided: `flag`, `env`, `config` or `default`.
-- `ERIS_CONFIG=/etc/eris/config.yaml` moves the file out of the working directory; `--config` still
-  wins over both.
-
-The complete key reference, the credential rules and the list-versus-comma caveats are in
-[docs/operations.md](operations.md#configuration-file).
+See the [configuration guide](users/configuration.md) for YAML, paths and precedence, and the [provider recipes](embedding-providers.md) for hosted endpoints.
 
 ## Go API
 

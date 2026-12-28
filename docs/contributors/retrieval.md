@@ -6,21 +6,17 @@ Follow [indexerapi.Query](../../pkg/indexerapi/query.go) into [RunWithFacets and
 
 ```mermaid
 flowchart TD
-    Q[Resolve request and validate filters] --> V{Uses vectors?}
-    V -->|Yes| E[Check identity and embed query]
+    Q{Uses vectors?} -->|Yes| E[Check identity and embed query]
     E --> S[Open read snapshot]
-    V -->|No| S
+    Q -->|No| S
     S --> I[Recheck vector identity if required]
     I --> L[Lexical candidates when enabled]
     I --> C[Vector candidates when enabled]
-    L --> F[Keep positive signals and merge by chunk]
+    L --> F[Merge positive hits and rank chunks]
     C --> F
-    F --> R[Score, adjust and sort]
-    R --> G[Group documents and apply per-page cap]
-    G --> A[Count requested facets]
-    A --> T[Truncate to top K and set total]
-    T --> P[Apply offset and limit]
-    P --> X[Expand neighbouring chunks]
+    F --> G[Group, cap per document and count facets]
+    G --> T[Apply top K and set total]
+    T --> X[Page results and expand context]
 ```
 
 ## Collect candidates

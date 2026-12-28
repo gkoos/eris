@@ -6,28 +6,22 @@ Eris has one writer interface, the `eris` CLI, and three ways to read an index. 
 
 ## Package boundaries
 
-Arrows show the main call paths. The indexing executable also imports the format registrations during startup.
+The diagram follows the main indexing and search paths. The CLI and public API share configuration loading. During startup the CLI imports the format registrations. During indexing the service also calls the embedding provider directly.
 
 ```mermaid
 flowchart TD
-    cli[cmd/eris] --> adapter[internal/cli]
-    adapter --> cfg[internal/config]
-    adapter --> svc[internal/service]
-    cli -. registers .-> formats[internal/extract/formats]
-    formats --> extract[internal/extract]
+    CLI[cmd/eris] --> flags[internal/cli]
+    flags --> svc[internal/service]
     svc --> ingest[internal/indexer]
     ingest --> origin[connectors]
-    ingest --> extract
-    svc --> embed[internal/embedding]
+    ingest --> extract[internal/extract]
     svc --> db[internal/db]
     svc --> api[pkg/indexerapi]
     mcp[cmd/eris-mcp] --> api
     app[Go application] --> api
-    api --> cfg
     api --> query[internal/query]
-    api --> db
-    query --> embed
     query --> db
+    query --> embed[internal/embedding]
     db --> sqlite[(SQLite)]
 ```
 

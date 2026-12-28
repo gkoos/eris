@@ -97,10 +97,11 @@ Nested fields:
 
 ## Progress Events (`index --progress`)
 
-`--progress` writes one JSON object per line to **stderr** while the run advances, so stdout still carries only the final result. The version line printed first on stderr is the only line that is not JSON.
+`--progress` writes one JSON object per line to **stderr** while the run advances, so stdout still carries only the final result. Handle the version banner and any diagnostic text separately from event lines. Zero-valued `done` and `total` fields can be omitted.
 
 | `event` | When | Fields |
 | --- | --- | --- |
+| `crawl` | During direct Confluence acquisition, before `start` | `sourceId`, `kind` (`page` or `warning`) and, when present, `documentId`, `status` or `message` |
 | `start` | The sources are read and the run is about to write | `total`: documents across all sources |
 | `document` | After each document is stored | `sourceId`, `documentId`, `status` (`inserted`, `updated`, `metadata`, `skipped`), `done`, `total` |
 | `finished` | The run is complete | `done`, `total`, `summary` (`inserted`, `updated`, `metadata`, `skipped`, `deleted`, `chunkWrites`, `embeddingWrites`) |

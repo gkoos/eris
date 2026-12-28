@@ -24,7 +24,7 @@ The [Taskfile](../../Taskfile.yml) and [CI workflow](../../.github/workflows/ci.
 | --- | --- | --- |
 | Connector | `go test ./connectors/... ./internal/indexer -count=1` | Stable keys, incomplete discovery, bounded reads, cancellation |
 | Extraction | `go test ./internal/extract/... ./internal/indexer/... ./cmd/eris` | Synthetic files, registration, partial text, malformed input |
-| Publication | `go test ./internal/service -run 'Rollback|Rebuild|Scoped|SourceState|Failure' -count=1` | Previously visible content, retained IDs and committed state |
+| Publication | `go test ./internal/service -run 'Rollback\|Rebuild\|Scoped\|SourceState\|Failure' -count=1` | Previously visible content, retained IDs and committed state |
 | SQLite | `go test ./internal/db -count=1` | Schema refusal, locking, read snapshots and replacement |
 | Ranking | `go test ./internal/query ./internal/embedding -count=1` | Fusion, filters, facets, provider identity and weights |
 | Public API | `go test ./pkg/indexerapi -count=1` | Settings, wrappers, errors and missing documents |

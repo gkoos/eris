@@ -6,7 +6,7 @@ Import [github.com/gkoos/eris/pkg/indexerapi](../../pkg/indexerapi/). The packag
 
 ## Run a search and read each matching section
 
-Create the [sample index](overview.md#build-a-small-integration) first. In a separate application module, add the public package with `go get github.com/gkoos/eris/pkg/indexerapi@latest`. Pin the version you test in `go.mod`. For a local checkout, use a Go module replacement pointing at the checkout before running `go get`. Check [the module's Go requirement](../../go.mod).
+Create the [sample index](overview.md#build-a-small-integration) first. In a separate application module, add the public package with `go get github.com/gkoos/eris/pkg/indexerapi@latest`. Pin the version you test in `go.mod`. For a local checkout, use a Go module replacement pointing at the checkout before running `go get`. This checkout requires Go 1.26.12 or later. Check `go version` **in the application directory** because the active toolchain can differ from the checkout. Follow [go.mod](../../go.mod) for the current minimum.
 
 Save this program as `main.go` beside `team.yaml` and run `go run main.go`. The two sample files should produce two document matches. A missing match is a normal empty result.
 

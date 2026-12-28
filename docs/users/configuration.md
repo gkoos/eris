@@ -47,7 +47,7 @@ The CLI loads one file. An explicit `--config` takes priority over `ERIS_CONFIG`
 | Index inputs | Positional path or repeated `--source` replaces the configured list. Use `--only` to select configured IDs. |
 | Query defaults | Explicit flags, `query` keys, built-in defaults |
 | Embeddings | Explicit flags, nonempty `ERIS_EMBEDDING_*` variables, `embedding` keys, provider defaults |
-| MCP database | `ERIS_DB`, `db.path` from `ERIS_CONFIG`, then `eris.db` in the server working directory |
+| MCP database | Per-call `dbPath`, `ERIS_DB`, `db.path` from `ERIS_CONFIG`, then `eris.db` in the server working directory |
 
 A single folder or export defaults to `eris.db` inside the folder. A single file, remote source or multiple sources require an explicit database path. Read commands otherwise look for `eris.db` in the working directory. MCP only loads a file when `ERIS_CONFIG` is set.
 

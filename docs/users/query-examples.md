@@ -210,10 +210,14 @@ eris query --db ./output/eris.db --q "rotate secrets" \
   --facets space,author --top-k 5 --json
 ```
 
+The following excerpt shows the `facets` field in a JSON object.
+
 ```json
-"facets": {
-  "space": {"SRE": 4, "OPS": 1},
-  "author": {"Ada Lovelace": 3, "Grace Hopper": 2}
+{
+  "facets": {
+    "space": {"SRE": 4, "OPS": 1},
+    "author": {"Ada Lovelace": 3, "Grace Hopper": 2}
+  }
 }
 ```
 

@@ -250,7 +250,7 @@ One result per page, carrying the page's best-scoring chunk: `fusedScore` is tha
 
 Counts are document counts over the ranked candidate set, taken before `topK` but after each retrieval channel has been capped by `candidateK`. They are wider than the results page and not necessarily exhaustive for the corpus: a query whose lexical channel returns only `candidateK` hits counts only the documents among those hits. Rules worth knowing:
 
-- A page counts once per dimension however many of its chunks matched.
+- A page counts once per bucket however many of its chunks matched.
 - `author` counts a page for its creator *and* for its last modifier, so the buckets can sum to more than `total`. That matches the `author` filter, which also matches either name.
 - A page whose metadata has no value for the dimension adds no bucket, so buckets can sum to less than `total`.
 - Only the dimensions asked for are counted; the `eris.facets` tool defaults to `space`, `author` and `source`.
@@ -258,7 +258,7 @@ Counts are document counts over the ranked candidate set, taken before `topK` bu
 
 ## Response reference
 
-Every tool returns one JSON document as its text content. The envelope below is this server's; `results` and `facets` are the indexer's payloads, unchanged.
+On success, each tool returns one JSON document as text. Check `isError` before decoding. The envelope below is this server's; `results` and `facets` are the indexer's payloads, unchanged.
 
 ### Result objects
 
@@ -289,172 +289,218 @@ An empty result set is `[]`, never `null`, so a client can iterate it without a 
 
 ### Sample payloads
 
-A chunk-level search with default arguments against a three-page fixture index:
+These are the JSON objects inside the text blocks of successful tool results. They were captured from the [two-source integration example](../integrators/overview.md#build-a-small-integration) with `ERIS_CONFIG` pointing at `team.yaml`. The client and server ran in the directory containing that file. Timestamps will differ on your machine.
+
+The [search and section requests](../integrators/mcp-reference.md#search-then-expand-a-result) show how to reproduce the first two responses. Search is restricted to `team`. The facets example queries both sources.
+
+**`eris.search`**
+
+The grouped match supplies both the document ID and the zero-based section index.
 
 ```json
 {
-  "schemaVersion": "1",
-  "tool": "eris.search",
-  "dbPath": "/path/to/eris.db",
-  "count": 2,
-  "total": 2,
+  "count": 1,
+  "dbPath": "./shared.db",
+  "facets": {
+    "source": {
+      "team": 1
+    }
+  },
   "request": {
-    "Text": "apple",
+    "Text": "deployment",
     "Mode": "hybrid",
     "Fusion": "weighted",
     "Alpha": 0.7,
     "RRFK": 60,
-    "TopK": 10,
+    "TopK": 5,
+    "Offset": 0,
+    "Limit": 1,
+    "CandidateK": 30,
+    "Expand": 0,
+    "Group": "document",
+    "Facets": [
+      "source"
+    ],
+    "Filters": {
+      "SpaceKey": "",
+      "PageID": "",
+      "FromDate": "",
+      "ToDate": "",
+      "Sources": [
+        "team"
+      ],
+      "Candidate": 0
+    },
+    "SourceWeights": {
+      "policy": 1.25
+    }
+  },
+  "results": [
+    {
+      "rank": 1,
+      "chunkId": "team/deploy.txt:000000",
+      "documentId": "team/deploy.txt",
+      "pageId": "deploy.txt",
+      "title": "deploy",
+      "localPath": "deploy.txt",
+      "spaceKey": "",
+      "sourceId": "team",
+      "sourceType": "folder",
+      "sourceUrl": "",
+      "revision": "2026-12-28T14:12:31Z",
+      "chunkText": "After deployment, run the smoke tests.",
+      "chunkIndex": 0,
+      "sectionIndex": 0,
+      "lexicalScore": 1,
+      "vectorScore": 1,
+      "fusedScore": 1,
+      "fusion": "weighted",
+      "chunkCount": 1,
+      "metadata": {
+        "lastModifiedAt": "2026-12-28T14:12:31Z"
+      }
+    }
+  ],
+  "schemaVersion": "1",
+  "tool": "eris.search",
+  "total": 1
+}
+```
+
+**`eris.get_section`**
+
+The section request reads the text using the identifiers from the search hit. No further page is needed.
+
+```json
+{
+  "content": "After deployment, run the smoke tests.",
+  "dbPath": "./shared.db",
+  "document": {
+    "documentId": "team/deploy.txt",
+    "pageId": "deploy.txt",
+    "title": "deploy",
+    "sourceId": "team",
+    "sourceType": "folder",
+    "localPath": "deploy.txt",
+    "revision": "2026-12-28T14:12:31Z",
+    "metadata": {
+      "lastModifiedAt": "2026-12-28T14:12:31Z"
+    }
+  },
+  "offset": 0,
+  "schemaVersion": "1",
+  "sectionIndex": 0,
+  "tool": "eris.get_section",
+  "totalChars": 38
+}
+```
+
+**`eris.get_document`**
+
+A request with only `documentId` returns the full short document and its section list.
+
+```json
+{
+  "content": "After deployment, run the smoke tests.",
+  "dbPath": "./shared.db",
+  "document": {
+    "documentId": "team/deploy.txt",
+    "pageId": "deploy.txt",
+    "title": "deploy",
+    "sourceId": "team",
+    "sourceType": "folder",
+    "localPath": "deploy.txt",
+    "revision": "2026-12-28T14:12:31Z",
+    "metadata": {
+      "lastModifiedAt": "2026-12-28T14:12:31Z"
+    }
+  },
+  "offset": 0,
+  "schemaVersion": "1",
+  "sections": [
+    {
+      "index": 0,
+      "chars": 38
+    }
+  ],
+  "tool": "eris.get_document",
+  "totalChars": 38
+}
+```
+
+**`eris.facets`**
+
+With `query` set to `deployment` and no source filter, the matching set contains two documents. The tool selects all three facet dimensions by default.
+
+```json
+{
+  "dbPath": "./shared.db",
+  "facets": {
+    "source": {
+      "policy": 1,
+      "team": 1
+    }
+  },
+  "request": {
+    "Text": "deployment",
+    "Mode": "hybrid",
+    "Fusion": "weighted",
+    "Alpha": 0.7,
+    "RRFK": 60,
+    "TopK": 5,
     "Offset": 0,
     "Limit": 0,
-    "CandidateK": 50,
+    "CandidateK": 30,
     "Expand": 0,
+    "Group": "document",
+    "Facets": [
+      "space",
+      "author",
+      "source"
+    ],
     "Filters": {
       "SpaceKey": "",
       "PageID": "",
       "FromDate": "",
       "ToDate": "",
       "Candidate": 0
+    },
+    "SourceWeights": {
+      "policy": 1.25
     }
   },
-  "results": [
-    {
-      "rank": 1,
-      "chunkId": "default/2001:000000",
-      "documentId": "default/2001",
-      "pageId": "2001",
-      "title": "Apple Runbook",
-      "localPath": "apple.md",
-      "spaceKey": "ENG",
-      "sourceId": "default",
-      "sourceType": "confluence2md",
-      "sourceUrl": "https://example.test/pages/2001",
-      "canonicalUrl": "https://example.test/pages/2001-canonical",
-      "revision": "2026-02-10T10:00:00Z",
-      "chunkText": "# Apple Runbook\n\nThe apple rotation happens on Mondays.",
-      "chunkIndex": 0,
-      "lexicalScore": 1,
-      "vectorScore": 1,
-      "fusedScore": 1,
-      "fusion": "weighted"
-    },
-    {
-      "rank": 2,
-      "chunkId": "default/2002:000000",
-      "documentId": "default/2002",
-      "pageId": "2002",
-      "title": "On-call Handbook",
-      "localPath": "oncall.md",
-      "spaceKey": "OPS",
-      "sourceId": "default",
-      "sourceType": "confluence2md",
-      "sourceUrl": "https://example.test/pages/2002",
-      "revision": "2025-01-05T08:00:00Z",
-      "chunkText": "# On-call Handbook\n\nEscalate the apple incident to the ops channel.",
-      "chunkIndex": 0,
-      "lexicalScore": 0,
-      "vectorScore": 0,
-      "fusedScore": 0,
-      "fusion": "weighted"
-    }
-  ]
-}
-```
-
-The same index with `group: "document"` and `query: "deployment"`: two chunks of one page matched, so the page appears once and `total` counts the page.
-
-```json
-{
-  "count": 1,
-  "total": 1,
-  "results": [
-    {
-      "rank": 1,
-      "chunkId": "default/2003:000000",
-      "documentId": "default/2003",
-      "pageId": "2003",
-      "title": "Deployment Runbook",
-      "localPath": "deploy.md",
-      "spaceKey": "ENG",
-      "sourceId": "default",
-      "sourceType": "confluence2md",
-      "sourceUrl": "https://example.test/pages/2003",
-      "revision": "2026-03-01T09:00:00Z",
-      "chunkText": "# Deployment\n\nIntro text.",
-      "chunkIndex": 0,
-      "lexicalScore": 1,
-      "vectorScore": 1,
-      "fusedScore": 1,
-      "fusion": "weighted",
-      "chunkCount": 2
-    }
-  ]
-}
-```
-
-(Abridged: `schemaVersion`, `tool`, `dbPath` and `request` are as in the sample above, with `"Group": "document"` added to the echo.)
-
-With `expand: 2`, the matched chunk arrives inside its window — `chunkText` is the window, `baseChunkText` is what actually matched:
-
-```json
-{
-  "title": "Deployment Runbook",
-  "chunkText": "# Deployment\n\nIntro text.\n\n## Rollback\n\nSteps to undo the change.",
-  "baseChunkText": "## Rollback\n\nSteps to undo the change.",
-  "chunkIndex": 1,
-  "contextEndIndex": 1,
-  "contextChunkCount": 2
-}
-```
-
-`eris.facets` for the same query, defaulting to all three dimensions. `total` counts documents and each bucket is a document count:
-
-```json
-{
   "schemaVersion": "1",
   "tool": "eris.facets",
-  "dbPath": "/path/to/eris.db",
-  "total": 2,
-  "facets": {
-    "space": { "ENG": 1, "OPS": 1 },
-    "author": { "Ada Lovelace": 2, "Grace Hopper": 1 },
-    "source": { "default": 2 }
-  },
-  "request": {
-    "Text": "apple",
-    "Mode": "hybrid",
-    "Group": "document",
-    "Facets": ["space", "author", "source"]
-  }
+  "total": 2
 }
 ```
 
-(Abridged: `request` shows only the fields that matter for this call — the rest match the first sample.)
+**`eris.stats`**
 
-`eris.stats` on the same index. The `stats` object is the indexer's, complete:
+The index contains one chunk and one offline embedding per document.
 
 ```json
 {
+  "dbPath": "./shared.db",
   "schemaVersion": "1",
-  "tool": "eris.stats",
-  "dbPath": "/path/to/eris.db",
   "stats": {
     "runs": 1,
-    "documents": 3,
-    "chunks": 4,
-    "embeddings": 4,
+    "documents": 2,
+    "chunks": 2,
+    "embeddings": 2,
     "vectorReady": true,
     "vectorName": "bow-local:fnv1a@256",
     "vectorCapability": "lexical",
     "embeddingModels": [
-      { "name": "bow-local:fnv1a@256", "dimension": 256, "chunks": 4 }
-    ],
-    "sources": [
-      { "id": "default", "type": "confluence2md", "documents": 3, "chunks": 4 }
+      {
+        "name": "bow-local:fnv1a@256",
+        "dimension": 256,
+        "chunks": 2
+      }
     ],
     "metadata": {
-      "documents": 3,
-      "withAuthors": 3,
+      "documents": 2,
+      "withAuthors": 0,
       "withLinks": 0,
       "withAttachments": 0,
       "withComments": 0,
@@ -462,44 +508,63 @@ With `expand: 2`, the matched chunk arrives inside its window — `chunkText` is
       "nested": 0,
       "hosts": 0
     },
-    "corpus": {
-      "runId": "21566c45e992fe22",
-      "crawlStartedAt": "",
-      "crawlCompletedAt": "2026-02-01T00:00:00Z",
-      "crawlSucceededAt": "",
-      "crawlMode": "",
-      "seedCount": 0,
-      "pageCount": 3,
-      "indexedAt": "2026-10-21T21:20:43.8201126Z"
-    }
-  }
+    "sources": [
+      {
+        "id": "policy",
+        "type": "file",
+        "documents": 1,
+        "chunks": 1
+      },
+      {
+        "id": "team",
+        "type": "folder",
+        "documents": 1,
+        "chunks": 1
+      }
+    ]
+  },
+  "tool": "eris.stats"
 }
 ```
 
-`eris.list_spaces`:
+**`eris.list_spaces`**
+
+Neither local source supplies a space key, so the tool returns an empty array.
 
 ```json
 {
+  "count": 0,
+  "dbPath": "./shared.db",
   "schemaVersion": "1",
-  "tool": "eris.list_spaces",
-  "dbPath": "/path/to/eris.db",
-  "count": 2,
-  "spaces": ["ENG", "OPS"]
+  "spaces": [],
+  "tool": "eris.list_spaces"
 }
 ```
 
-`eris.list_sources` on an index built from a Confluence crawl (`wiki`) and a folder of notes (`notes`):
+**`eris.list_sources`**
+
+The source inventory distinguishes the policy file from the team folder.
 
 ```json
 {
-  "schemaVersion": "1",
-  "tool": "eris.list_sources",
-  "dbPath": "/path/to/eris.db",
   "count": 2,
+  "dbPath": "./shared.db",
+  "schemaVersion": "1",
   "sources": [
-    { "id": "notes", "type": "folder", "documents": 1, "chunks": 1 },
-    { "id": "wiki", "type": "confluence2md", "documents": 3, "chunks": 4 }
-  ]
+    {
+      "id": "policy",
+      "type": "file",
+      "documents": 1,
+      "chunks": 1
+    },
+    {
+      "id": "team",
+      "type": "folder",
+      "documents": 1,
+      "chunks": 1
+    }
+  ],
+  "tool": "eris.list_sources"
 }
 ```
 

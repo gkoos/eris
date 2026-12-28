@@ -54,14 +54,16 @@ The lookup returns the latest committed record even for a source with zero docum
 ## Stage a replacement across processes
 
 ```mermaid
-stateDiagram-v2
-    [*] --> Live
-    Live --> Staging: rebuild-init
-    Staging --> Staging: fill or retry one source
-    Staging --> Checking: rebuild-publish
-    Checking --> Staging: validation fails
-    Checking --> Live: publish replacement
-    Staging --> Live: discard replacement
+flowchart TD
+    A[Live index] -->|rebuild-init| B[Empty replacement]
+    B --> C[Fill selected sources with --staged]
+    C --> D{Ready to publish?}
+    D -->|More sources or retry| C
+    D -->|rebuild-discard| E[Keep live index]
+    D -->|rebuild-publish| F{Validation passes?}
+    F -->|No| G[Keep both databases]
+    G --> C
+    F -->|Yes| H[Replacement becomes live]
 ```
 
 ```sh

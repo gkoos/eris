@@ -6,18 +6,14 @@ Eris uses one root Go module and releases `eris` and `eris-mcp` together. Releas
 
 ```mermaid
 flowchart TD
-    A[PR title checked in CI] --> B[Squash merge to main]
-    B --> C[Release Please evaluates commits]
-    C --> D{Releasable changes?}
-    D -->|No| E[Wait for another push]
-    D -->|Yes| F[Create or update release PR]
-    F --> G[Review version and changelog]
-    G --> H[Merge release PR into main]
-    H --> I[Release Please creates tag and GitHub release]
-    I --> J[Published release triggers binary workflow]
-    J --> K[Run govulncheck]
-    K --> L[GoReleaser builds both commands]
-    L --> M[Verify archives and checksums]
+    A[Squash a checked PR into main] --> B{Release Please finds releasable changes?}
+    B -->|No| C[Wait for another push]
+    B -->|Yes| D[Create or update release PR]
+    D --> E[Review version and changelog, then merge]
+    E --> F[Release Please tags and publishes]
+    F --> G[Binary workflow runs govulncheck]
+    G --> H[GoReleaser builds both commands]
+    H --> I[Verify archives and checksums]
 ```
 
 ## Write a useful squash title

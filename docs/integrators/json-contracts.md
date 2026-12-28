@@ -58,7 +58,8 @@ $reply.source.runId
 
 | Event | Interpretation |
 | --- | --- |
-| `start` | `total` counts documents to process |
+| `crawl` | A page status or discovery warning from a direct Confluence crawl |
+| `start` | `total` counts documents to process. Zero counters can be omitted. |
 | `document` | `documentId`, `sourceId`, `status`, `done` and `total` describe work in progress |
 | `finished` | `summary` reports writes. A staged fill has only changed the replacement. Freshness checks may still fail. |
 

@@ -75,7 +75,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        # macOS runners often queue for many minutes: the macOS leg runs on pushes to main and
+        # on the weekly schedule, not on pull requests, where it would hold up review.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest","ubuntu-24.04-arm","windows-latest"]') || fromJSON('["ubuntu-latest","ubuntu-24.04-arm","windows-latest","macos-latest"]') }}
 
     steps:
       - name: Checkout

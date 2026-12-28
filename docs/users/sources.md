@@ -19,7 +19,7 @@ eris index --source guide:file=./notes/deploy.txt --db ./guide.db
 eris index --source team:folder=./notes --db ./team.db
 ```
 
-Use `file` to limit indexing to one document. A missing file fails the run and preserves the previous copy. A folder scan can remove documents when files disappear. Eris reads Markdown and plain text as well as PDF, Word, OpenDocument, PowerPoint, Excel and RTF. Check [extensions, limits and extraction warnings](../usage.md#documents) before importing a large collection.
+Use `file` to limit indexing to one document. A missing file fails the run and preserves the previous copy. A folder scan can remove documents when files disappear. Eris reads Markdown and plain text as well as PDF, Word, OpenDocument, PowerPoint, Excel and RTF. Check [extensions, limits and extraction warnings](../reference/supported-formats.md) before importing a large collection.
 
 ## Confluence exports
 
@@ -29,7 +29,7 @@ eris index --source archive:confluence2md=./output --db ./archive.db
 
 Point to the directory containing `metadata.json` from [confluence2md](https://github.com/gkoos/confluence2md). Keep the relative page paths intact. An empty manifest or missing listed page can fail the source. Finish exporting before indexing.
 
-When the type is omitted, a new local source is detected from the path. A directory with `metadata.json` is treated as an export. Specify `folder` to read ordinary notes beside an unrelated manifest. See the [input contract](../usage.md#input-contract).
+When the type is omitted, a new local source is detected from the path. A directory with `metadata.json` is treated as an export. Specify `folder` to read ordinary notes beside an unrelated manifest. An export must contain a nonempty `metadata.json` page list with a regular file inside the export root for each `local_path`. A listed file that exists but cannot be read can retain its previous content. See [source failure rules](../integrators/failure-semantics.md).
 
 ## GitHub
 
@@ -39,7 +39,7 @@ eris index --source handbook:github=acme/handbook@main --db ./handbook.db
 
 Replace `acme/handbook@main` with the owner, repository and branch. Public repositories can work anonymously. For private access or higher rate limits, provide `GITHUB_TOKEN` in the indexing process environment. Use `ERIS_GITHUB_API_URL` for a GitHub Enterprise API endpoint.
 
-No local clone is needed. Each run resolves one commit so a moving branch cannot mix revisions. Use `eris stats --source handbook --db ./handbook.db` to inspect the committed result. See [GitHub refresh behaviour](../usage.md#indexing-a-github-repository-branch).
+No local clone is needed. Each run resolves one commit so a moving branch cannot mix revisions. Use `eris stats --source handbook --db ./handbook.db` to inspect the committed result. An unchanged commit can skip the tree scan. After an isolated failure, the next refresh checks the same commit again. At a new commit Eris compares blob IDs and downloads changed files. A full rebuild reads all blobs. See [GitHub retry behaviour](../integrators/failure-semantics.md).
 
 ## Direct Confluence Cloud crawl
 
@@ -56,7 +56,7 @@ sources:
       - https://acme.atlassian.net/wiki/spaces/DOCS/pages/456/Other
 ```
 
-Replace both URLs with accessible pages. Save as `wiki.yaml` and run `eris index --config wiki.yaml --progress`. This crawls from the seeds on each run and renders in memory. No export directory is created. Check [discovery and failure behaviour](../usage.md#indexing-a-confluence-site-directly) when pages are missing.
+Replace both URLs with accessible pages. Save as `wiki.yaml` and run `eris index --config wiki.yaml --progress`. This crawls from the seeds on each run and renders in memory. No export directory is created. Repeat `--source wiki:confluence=URL` with the same ID to supply multiple seeds without YAML. Comments can contribute indexed text and links. Discovery also follows children and supported macros. Look for `incomplete`, `incompleteReasons` and `retainedPages` in [index output](../reference/output.md). See [failure behaviour](../integrators/failure-semantics.md) when pages are missing.
 
 ## Combine collections
 

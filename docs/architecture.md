@@ -16,19 +16,19 @@ Follow [an incremental write](contributors/architecture.md#trace-an-incremental-
 
 ## Query Command Flow
 
-Trace [retrieval and ranking](contributors/retrieval.md) and review the [vector benchmarks](performance.md).
+Trace [retrieval and ranking](contributors/retrieval.md) and review the [vector benchmarks](reference/performance.md).
 
 ## Stats Command Flow
 
-See [public reads](integrators/go-api.md#public-reads) and [stats output](output-reference.md#stats-output).
+See [public reads](integrators/go-api.md#public-reads) and [stats output](reference/output.md#stats-output).
 
 ## Data Stores
 
-See [SQLite schema and transactions](contributors/storage.md) and [metadata](metadata.md).
+See [SQLite schema and transactions](contributors/storage.md) and [metadata](reference/metadata.md).
 
 ## Embedding Resolution
 
-See [provider precedence and identity](embedding-providers.md#resolution-order).
+See [provider precedence and identity](reference/embedding-providers.md#resolution-order).
 
 ## Output Contract Stability
 
@@ -36,4 +36,4 @@ See [JSON contracts](integrators/json-contracts.md) and [golden tests](contribut
 
 ## Related Docs
 
-[Documentation index](README.md) · [MCP integration decision](mcp-integration-decision.md)
+[Documentation index](README.md) · [MCP integration decision](decisions/mcp-integration.md)

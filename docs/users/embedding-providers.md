@@ -8,8 +8,8 @@ Embeddings let Eris compare a query with stored passages as vectors. Decide firs
 | --- | --- | --- |
 | Exact terms only | `--skip-embeddings` at index time, `--mode lexical` at query time | No vector storage needed |
 | Offline hybrid search | `bow-local` | Built in, no key or download. Similarity depends on word overlap. |
-| Semantic similarity on your own machine | [Local compatible server](../embedding-providers.md#keyless-local-servers) | You run a model and configure its endpoint |
-| Hosted semantic search | [OpenAI](../embedding-providers.md#openai) or [compatible endpoint](../embedding-providers.md#openai-compatible-endpoints) | The provider receives document inputs at index time and query inputs at search time. Charges may apply. |
+| Semantic similarity on your own machine | [Local compatible server](../reference/embedding-providers.md#keyless-local-servers) | You run a model and configure its endpoint |
+| Hosted semantic search | [OpenAI](../reference/embedding-providers.md#openai) or [compatible endpoint](../reference/embedding-providers.md#openai-compatible-endpoints) | The provider receives document inputs at index time and query inputs at search time. Charges may apply. |
 
 ## Compare settings without replacing your index
 
@@ -47,4 +47,4 @@ Compare results on several questions before changing a shared index. To use the 
 
 Provider, model, dimensions and input settings such as `embedding.context` can change vector identity. Refresh all sources together after a change. A vector or hybrid query using a different identity fails. Use `--mode lexical` to read the index while resolving the mismatch.
 
-See the [flag and environment reference](../embedding-providers.md#flag-and-environment-reference) for request limits, headers, prefixes, context and retry settings.
+See the [flag and environment reference](../reference/embedding-providers.md#flag-and-environment-reference) for request limits, headers, prefixes, context and retry settings.

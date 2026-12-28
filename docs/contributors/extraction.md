@@ -50,4 +50,4 @@ go test ./internal/extract/... ./internal/indexer/... ./cmd/eris
 go test ./internal/service -run 'Document|Files|GitHub' -count=1
 ```
 
-Check valid input, malformed and encrypted data, size boundaries, no text, partial output, cancellation and deadlines. Verify the resulting section text through a public read. Add a fuzz target for new parsers and document extensions and limits in the [format reference](../usage.md#documents). Explain whether existing indexes need a rebuild because unchanged files can be skipped.
+Check valid input, malformed and encrypted data, size boundaries, no text, partial output, cancellation and deadlines. Verify the resulting section text through a public read. Add a fuzz target for new parsers and document extensions and limits in the [format reference](../reference/supported-formats.md). Explain whether existing indexes need a rebuild because unchanged files can be skipped.

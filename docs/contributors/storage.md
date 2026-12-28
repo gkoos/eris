@@ -31,7 +31,7 @@ erDiagram
 | `embeddings` | Chunk ID plus identity name, with dimension and vector bytes. |
 | `chunks_fts` | FTS5 virtual table over text, title and section. The chunk ID is stored unindexed. |
 
-Foreign-key cascades cover sections, chunks and vectors. Keep FTS rows in sync explicitly. A document update can also change searchable title or section context. When changing metadata, consider filter predicates, document fingerprints, embedding context and the [metadata contract](../metadata.md).
+Foreign-key cascades cover sections, chunks and vectors. Keep FTS rows in sync explicitly. A document update can also change searchable title or section context. When changing metadata, consider filter predicates, document fingerprints, embedding context and the [metadata contract](../reference/metadata.md).
 
 ## What commits together
 

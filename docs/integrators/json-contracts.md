@@ -62,4 +62,4 @@ $reply.source.runId
 | `document` | `documentId`, `sourceId`, `status`, `done` and `total` describe work in progress |
 | `finished` | `summary` reports writes. A staged fill has only changed the replacement. Freshness checks may still fail. |
 
-Never interpret an interrupted stream as a rollback. [Reconcile the attempt](source-lifecycle.md#reconcile-a-lost-response) and use the [field reference](../output-reference.md) for the full command schemas.
+Never interpret an interrupted stream as a rollback. [Reconcile the attempt](source-lifecycle.md#reconcile-a-lost-response) and use the [field reference](../reference/output.md) for the full command schemas.

@@ -82,4 +82,4 @@ Both read tools return `content`, `offset`, `totalChars` and optional `nextOffse
 - For text, request a positive page size. Append `content` and pass `nextOffset` unchanged until absent. Reject a non-advancing offset.
 - Compare `document.revision` across pages when available. If it changes, restart the read. When a section disappears, refresh the document's section list.
 
-See [full tool descriptions](../mcp.md#tools), [response examples](../mcp.md#sample-payloads) and [credential boundaries](credentials.md).
+See [full tool descriptions](../reference/mcp.md#tools), [response examples](../reference/mcp.md#sample-payloads) and [credential boundaries](credentials.md).

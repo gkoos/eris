@@ -50,7 +50,7 @@ Each scoped refresh publishes independently. Readers can see the handbook update
 ## Protect the reader and the index
 
 - `--only` selects sources. It does not strip inherited environment variables. Start each worker with an explicit environment and a trusted executable, configuration and endpoint.
-- Keep secret values out of arguments, committed YAML, logs and examples. The settings parser accepts a literal `embedding.api_key`, but combining it with `api_key_env` is invalid. See [provider options](../embedding-providers.md).
+- Keep secret values out of arguments, committed YAML, logs and examples. The settings parser accepts a literal `embedding.api_key`, but combining it with `api_key_env` is invalid. See [provider options](../reference/embedding-providers.md).
 - Restrict access to database files, sidecars, backups, staged replacements and captured responses. Stored documents can remain readable after upstream permissions change. Refresh or remove affected content and control access to old copies.
 - A search filter is not an access control. Separate indexes and OS permissions for different audiences. MCP permits per-call database paths and embedding overrides. Restrict untrusted arguments in the hosting application and limit the server process's filesystem, network and secret access.
 - Avoid logging complete requests and results. A query echo can contain user text and filters. Diagnostics can include paths and source identifiers.

@@ -90,4 +90,4 @@ A run record can exist before any document changes commit. The service prepares 
 
 ## Follow a change across packages
 
-For a new metadata filter, trace discovery through the connector, document mapping, schema and SQL predicates, query request, CLI and MCP adapters. Test missing values and both retrieval channels. For a new reader, follow [extraction](extraction.md) and verify the [storage](storage.md) and [source retention](connectors.md) consequences. See the [MCP integration decision](../mcp-integration-decision.md) for the rationale behind shared in-process reads.
+For a new metadata filter, trace discovery through the connector, document mapping, schema and SQL predicates, query request, CLI and MCP adapters. Test missing values and both retrieval channels. For a new reader, follow [extraction](extraction.md) and verify the [storage](storage.md) and [source retention](connectors.md) consequences. See the [MCP integration decision](../decisions/mcp-integration.md) for the rationale behind shared in-process reads.

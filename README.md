@@ -7,7 +7,7 @@ Search local files, GitHub repositories and Confluence pages from your terminal,
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/gkoos/eris/blob/main/LICENSE)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/gkoos/eris)](https://github.com/gkoos/eris/blob/main/go.mod)
 
-[Documentation](docs/README.md) · [Download](https://github.com/gkoos/eris/releases) · [Installation](docs/users/installation.md) · [Tutorial](docs/users/quickstart.md) · [Querying](docs/users/querying.md) · [MCP setup](docs/users/mcp.md)
+[Documentation](docs/README.md) · [CLI reference](docs/reference/cli.md) · [Download](https://github.com/gkoos/eris/releases) · [Installation](docs/users/installation.md) · [Tutorial](docs/users/quickstart.md) · [Querying](docs/users/querying.md) · [MCP setup](docs/users/mcp.md)
 
 ## Try it with one document
 
@@ -69,7 +69,7 @@ Give each source a stable ID. These examples use separate databases so you can t
 | GitHub branch | `eris index --source docs:github=acme/handbook@main --db ./repo.db` |
 | Confluence Cloud | `eris index --source wiki:confluence=https://acme.atlassian.net/wiki/spaces/DOCS/pages/123/Page --db ./wiki.db` |
 
-For remote sources, see [GitHub authentication](docs/users/sources.md#github) and [Confluence authentication](docs/users/sources.md#direct-confluence-cloud-crawl). For local documents, check the [supported formats and extraction limits](docs/usage.md#documents).
+For remote sources, see [GitHub authentication](docs/users/sources.md#github) and [Confluence authentication](docs/users/sources.md#direct-confluence-cloud-crawl). For local documents, check the [supported formats and extraction limits](docs/reference/supported-formats.md).
 
 To search across sources, include them in the same index command. For example, if you also have a Confluence export in `./output`, run the following.
 
@@ -94,7 +94,7 @@ The offline default, `bow-local`, hashes words into vectors. It relies on shared
 eris query --db ./demo.db --q deployment --mode hybrid --group document --json
 ```
 
-See [query examples](docs/query-examples.md) for filters, pagination, ranking and context. To read the full text of a match, pass its `documentId` to `eris document --db ./demo.db --id default/deploy.txt`.
+See [query examples](docs/users/query-examples.md) for filters, pagination, ranking and context. To read the full text of a match, pass its `documentId` to `eris document --db ./demo.db --id default/deploy.txt`.
 
 ## Connect an AI assistant
 

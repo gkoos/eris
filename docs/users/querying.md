@@ -32,7 +32,7 @@ eris query --config team.yaml --q deployment --source team --limit 1
 eris query --config team.yaml --q deployment --source-weight team=2 --explain
 ```
 
-The first query shows one hit per document and counts documents by source. The second excludes the policy file. The third boosts team matches while keeping policy results eligible. For a Confluence collection, check `eris stats` for [metadata coverage](../metadata.md) before filtering by space, author, parent or update date.
+The first query shows one hit per document and counts documents by source. The second excludes the policy file. The third boosts team matches while keeping policy results eligible. For a Confluence collection, check `eris stats` for [metadata coverage](../reference/metadata.md) before filtering by space, author, parent or update date.
 
 ## Tune one thing at a time
 
@@ -45,4 +45,4 @@ The first query shows one hit per document and counts documents by source. The s
 | Fresh pages should win close matches | `--priors recency --prior-strength 0.1 --recency-half-life 90d` |
 | You need the next page | Keep the query and index fixed. Try `--top-k 20 --offset 5 --limit 5` after the first five results. |
 
-See [worked query examples](../query-examples.md) for filter combinations and [output fields](../output-reference.md) for scores and pagination.
+See [worked query examples](query-examples.md) for filter combinations and [output fields](../reference/output.md) for scores and pagination.

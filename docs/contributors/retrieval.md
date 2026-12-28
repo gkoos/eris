@@ -52,4 +52,4 @@ go test ./internal/query -run 'TestRunHybrid|TestRunGroupDocument|TestRunFacets'
 go test ./internal/db -run '^$' -bench '^BenchmarkSearchVector$' -benchmem
 ```
 
-Compare the same query, corpus, provider identity and candidate budget. Record latency and allocations with the platform and Go version. See [vector benchmarks](../performance.md) for methodology and [query examples](../query-examples.md) for diagnostics.
+Compare the same query, corpus, provider identity and candidate budget. Record latency and allocations with the platform and Go version. See [vector benchmarks](../reference/performance.md) for methodology and [query examples](../users/query-examples.md) for diagnostics.

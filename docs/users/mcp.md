@@ -57,7 +57,7 @@ Ask the assistant to use Eris for each step. The example assumes the updated dep
 | “Count matching documents by source.” | `eris.facets` groups matches by source |
 | “Read the matching section, then the whole note.” | `eris.get_section` and `eris.get_document` return the smoke test and dashboard instructions |
 
-The server also accepts bare names such as `search`. See the [tool arguments](../mcp.md#tools) and [response examples](../mcp.md#sample-payloads).
+The server also accepts bare names such as `search`. See the [tool arguments](../reference/mcp.md#tools) and [response examples](../reference/mcp.md#sample-payloads).
 
 ## Share settings
 

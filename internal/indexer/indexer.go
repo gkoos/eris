@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/gkoos/eris-connectors/local"
+	"github.com/gkoos/eris/connectors/local"
 )
 
 const MetadataFileName = "metadata.json"

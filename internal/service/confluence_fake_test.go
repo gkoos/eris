@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gkoos/eris-connectors/confluence"
+	"github.com/gkoos/eris/connectors/confluence"
 	"github.com/gkoos/eris/internal/embedding/embeddingtest"
 	"github.com/gkoos/eris/internal/indexer"
 )

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gkoos/eris-connectors/acquire"
+	"github.com/gkoos/eris/connectors/acquire"
 )
 
 // markdownOnly accepts Markdown files up to 20 bytes.

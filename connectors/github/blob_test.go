@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gkoos/eris-connectors/acquire"
+	"github.com/gkoos/eris/connectors/acquire"
 )
 
 // isolatedTemp sends this test's temporary files into its own directory.

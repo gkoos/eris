@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/gkoos/eris-connectors/acquire"
-	"github.com/gkoos/eris-connectors/local"
+	"github.com/gkoos/eris/connectors/acquire"
+	"github.com/gkoos/eris/connectors/local"
 	"github.com/gkoos/eris/internal/extract"
 )
 

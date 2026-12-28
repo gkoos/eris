@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gkoos/eris-connectors/acquire"
+	"github.com/gkoos/eris/connectors/acquire"
 )
 
 func write(t *testing.T, root string, rel string, content string) string {

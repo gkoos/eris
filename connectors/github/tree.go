@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/gkoos/eris-connectors/acquire"
+	"github.com/gkoos/eris/connectors/acquire"
 )
 
 // TreeOptions tunes how a tree is listed.

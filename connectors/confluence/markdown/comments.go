@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/gkoos/eris-connectors/confluence"
+	"github.com/gkoos/eris/connectors/confluence"
 )
 
 // CommentsToMarkdown renders comments in a plain, readable format.

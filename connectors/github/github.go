@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gkoos/eris-connectors/acquire"
+	"github.com/gkoos/eris/connectors/acquire"
 )
 
 // DefaultAPIBase is the GitHub REST API unless Options.APIBase names another host.

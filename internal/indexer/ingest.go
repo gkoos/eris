@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gkoos/eris-connectors/local"
+	"github.com/gkoos/eris/connectors/local"
 	"github.com/gkoos/eris/internal/extract"
 )
 

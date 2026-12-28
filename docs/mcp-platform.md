@@ -8,11 +8,11 @@ Tools that together form a local-first knowledge pipeline — from raw sources t
 |------|------|
 | [`confluence2md`](https://github.com/gkoos/confluence2md) | Crawls Confluence and exports pages as local Markdown files |
 | [`eris`](https://github.com/gkoos/eris) | Indexes single files, folders, `confluence2md` exports, direct Confluence crawls and GitHub repository branches, plus PDF/Office/RTF documents, into a searchable SQLite database |
-| [`eris-mcp`](https://github.com/gkoos/eris-mcp) | Serves the index to AI clients through seven MCP tools: `eris.search`, `eris.stats`, `eris.facets`, `eris.list_spaces`, `eris.list_sources`, `eris.get_document` and `eris.get_section`, each also registered under its bare name (`search`, `stats`, `facets`, `list_spaces`, `list_sources`, `get_document`, `get_section`) |
+| [`eris-mcp`](mcp.md) | Serves the index to AI clients through seven MCP tools: `eris.search`, `eris.stats`, `eris.facets`, `eris.list_spaces`, `eris.list_sources`, `eris.get_document` and `eris.get_section`, each also registered under its bare name (`search`, `stats`, `facets`, `list_spaces`, `list_sources`, `get_document`, `get_section`) |
 
 ## Architecture
 
-![Platform diagram](platform.svg)
+![Platform diagram](mcp-platform.svg)
 
 ## Data Flow
 
@@ -60,4 +60,4 @@ eris index ./output
 
 - [confluence2md](https://github.com/gkoos/confluence2md) — crawler and converter
 - [eris](https://github.com/gkoos/eris) — hybrid search indexer
-- [eris-mcp](https://github.com/gkoos/eris-mcp) — MCP server for AI clients
+- [eris-mcp](mcp.md) — MCP server for AI clients

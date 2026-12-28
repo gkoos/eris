@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/gkoos/eris-connectors/acquire"
+	"github.com/gkoos/eris/connectors/acquire"
 )
 
 // spoolMemoryLimit is where a blob spills to a temporary file. A variable so tests can lower

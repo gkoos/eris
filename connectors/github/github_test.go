@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gkoos/eris-connectors/acquire"
+	"github.com/gkoos/eris/connectors/acquire"
 )
 
 // testClient points a client at a test server, with retries that finish quickly.

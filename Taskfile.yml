@@ -2,9 +2,10 @@ version: '3'
 
 tasks:
   build:
-    desc: Build the binary
+    desc: Build both binaries
     cmds:
       - go build -o bin/eris{{exeExt}} ./cmd/eris
+      - go build -o bin/eris-mcp{{exeExt}} ./cmd/eris-mcp
 
   test:
     desc: Run tests

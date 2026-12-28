@@ -18,21 +18,15 @@ import (
 	"time"
 )
 
-// indexerModuleVersion pins the indexer release that builds the fixture index. It
-// matches the version this module requires, so the test follows the same paths a
-// release build takes.
-const indexerModuleVersion = "v1.10.0"
-
 var (
-	installIndexerOnce sync.Once
-	indexerBinaryPath  string
-	installIndexerErr  error
+	buildIndexerOnce  sync.Once
+	indexerBinaryPath string
+	buildIndexerErr   error
 )
 
-// indexerBinary installs the indexer CLI once per test run. The CLI builds the
-// index in its own module context, and the fixture uses the default offline
-// provider, so no API key or network service is involved. ERIS_BIN
-// names a prebuilt CLI instead, for testing against an unreleased indexer.
+// indexerBinary builds the indexer CLI from this repository once per test run. The
+// fixture uses the default offline provider, so no API key or network service is
+// involved. ERIS_BIN names a prebuilt CLI instead.
 func indexerBinary(t *testing.T) string {
 	t.Helper()
 
@@ -40,10 +34,10 @@ func indexerBinary(t *testing.T) string {
 		return bin
 	}
 
-	installIndexerOnce.Do(func() {
+	buildIndexerOnce.Do(func() {
 		binDir, err := os.MkdirTemp("", "eris-bin")
 		if err != nil {
-			installIndexerErr = err
+			buildIndexerErr = err
 			return
 		}
 
@@ -51,20 +45,18 @@ func indexerBinary(t *testing.T) string {
 		if runtime.GOOS == "windows" {
 			exeName += ".exe"
 		}
-
-		cmd := exec.Command("go", "install",
-			"github.com/gkoos/eris/cmd/eris@"+indexerModuleVersion)
-		cmd.Env = append(os.Environ(), "GOBIN="+binDir)
+		target := filepath.Join(binDir, exeName)
+		cmd := exec.Command("go", "build", "-o", target, "github.com/gkoos/eris/cmd/eris")
 		if out, err := cmd.CombinedOutput(); err != nil {
-			installIndexerErr = fmt.Errorf("go install indexer: %w\n%s", err, out)
+			buildIndexerErr = fmt.Errorf("go build indexer: %w\n%s", err, out)
 			return
 		}
 
-		indexerBinaryPath = filepath.Join(binDir, exeName)
+		indexerBinaryPath = target
 	})
 
-	if installIndexerErr != nil {
-		t.Skipf("cannot install the indexer CLI that builds the fixture index: %v", installIndexerErr)
+	if buildIndexerErr != nil {
+		t.Skipf("cannot build the indexer CLI that builds the fixture index: %v", buildIndexerErr)
 	}
 
 	return indexerBinaryPath

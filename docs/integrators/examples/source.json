@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "1",
+  "command": "stats",
+  "dbPath": "./shared.db",
+  "source": {
+    "sourceId": "team",
+    "type": "folder",
+    "runId": "421f1d68ba61c23c",
+    "attemptId": "job-17",
+    "indexedAt": "2026-12-28T13:16:52.4039367Z",
+    "completedAt": "2026-12-28T13:16:52.4039367Z",
+    "outcome": "success",
+    "warnings": [],
+    "hasFailures": false
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "checkedFiles": 2,
+  "chunkWrites": 2,
+  "command": "index",
+  "dbPath": "/work/shared.db",
+  "dbStats": {
+    "runs": 1,
+    "documents": 2,
+    "chunks": 2,
+    "embeddings": 2,
+    "vectorReady": true,
+    "vectorName": "bow-local:fnv1a@256",
+    "vectorCapability": "lexical",
+    "embeddingModels": [
+      {
+        "name": "bow-local:fnv1a@256",
+        "dimension": 256,
+        "chunks": 2
+      }
+    ],
+    "sources": [
+      {
+        "id": "policy",
+        "type": "file",
+        "documents": 1,
+        "chunks": 1
+      },
+      {
+        "id": "team",
+        "type": "folder",
+        "documents": 1,
+        "chunks": 1
+      }
+    ]
+  },
+  "documents": {
+    "deleted": 0,
+    "inserted": 2,
+    "metadata": 0,
+    "skipped": 0,
+    "updated": 0
+  },
+  "embedding": {
+    "capability": "lexical",
+    "dimension": 256,
+    "provider": "bow-local:fnv1a@256",
+    "pruned": 0,
+    "source": "config",
+    "written": 2
+  },
+  "incremental": true,
+  "pageCount": 2,
+  "rebuild": false,
+  "runId": "421f1d68ba61c23c",
+  "schemaVersion": "2",
+  "sources": [
+    {
+      "attemptId": "job-17",
+      "checkedFiles": 1,
+      "completedAt": "2026-12-28T13:16:52.4039367Z",
+      "folder": "/work/notes",
+      "id": "team",
+      "metadataPath": "",
+      "outcome": "success",
+      "pageCount": 1,
+      "type": "folder",
+      "warnings": []
+    },
+    {
+      "attemptId": "job-17",
+      "checkedFiles": 1,
+      "completedAt": "2026-12-28T13:16:52.4039367Z",
+      "folder": "/work/policy.txt",
+      "id": "policy",
+      "metadataPath": "",
+      "outcome": "success",
+      "pageCount": 1,
+      "type": "file",
+      "warnings": []
+    }
+  ],
+  "status": "phase4-ready"
+}

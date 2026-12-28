@@ -1,0 +1,8 @@
+{
+  "command": "remove-source",
+  "dbPath": "/work/shared.db",
+  "deleted": 1,
+  "remainingDocuments": 1,
+  "schemaVersion": "1",
+  "sourceId": "policy"
+}

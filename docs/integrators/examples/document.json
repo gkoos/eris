@@ -1,0 +1,25 @@
+{
+  "command": "document",
+  "dbPath": "./shared.db",
+  "document": {
+    "documentId": "team/deploy.txt",
+    "pageId": "deploy.txt",
+    "title": "deploy",
+    "sourceId": "team",
+    "sourceType": "folder",
+    "localPath": "deploy.txt",
+    "revision": "2026-12-28T13:16:48Z",
+    "metadata": {
+      "lastModifiedAt": "2026-12-28T13:16:48Z"
+    },
+    "content": "After deployment, run the smoke tests.",
+    "chars": 38,
+    "sections": [
+      {
+        "index": 0,
+        "chars": 38
+      }
+    ]
+  },
+  "schemaVersion": "1"
+}

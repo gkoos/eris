@@ -266,8 +266,14 @@ func queryRequestFromArgs(text string, args map[string]any, now time.Time, defau
 	req.Filters.SeedOnly = getBool(args, "seedOnly", false)
 	req.Filters.HasAttachments = getBool(args, "hasAttachments", false)
 
-	depthMin, hasDepthMin := optionalInt(args, "depthMin")
-	depthMax, hasDepthMax := optionalInt(args, "depthMax")
+	depthMin, hasDepthMin, err := optionalInt(args, "depthMin")
+	if err != nil {
+		return indexerapi.QueryRequest{}, err
+	}
+	depthMax, hasDepthMax, err := optionalInt(args, "depthMax")
+	if err != nil {
+		return indexerapi.QueryRequest{}, err
+	}
 	if depthMin < 0 || depthMax < 0 {
 		return indexerapi.QueryRequest{}, fmt.Errorf("depthMin and depthMax must be >= 0")
 	}
@@ -301,7 +307,10 @@ func queryRequestFromArgs(text string, args map[string]any, now time.Time, defau
 	req.Embedding.Context = getStrings(args, "embeddingContext")
 	req.Embedding.Skip = getBool(args, "embeddingSkip", false)
 
-	dimension, hasDimension := optionalInt(args, "embeddingDim")
+	dimension, hasDimension, err := optionalInt(args, "embeddingDim")
+	if err != nil {
+		return indexerapi.QueryRequest{}, err
+	}
 	if hasDimension {
 		if dimension < 0 {
 			return indexerapi.QueryRequest{}, fmt.Errorf("embeddingDim must be >= 0")
@@ -425,11 +434,28 @@ func getStrings(args map[string]any, key string) []string {
 	return cleaned
 }
 
-// optionalInt reports an integer argument and whether the caller supplied it, so a
-// meaningful zero (depth 0 is a seed page) is not mistaken for "unset".
-func optionalInt(args map[string]any, key string) (int, bool) {
-	if _, ok := args[key]; !ok {
-		return 0, false
+// optionalInt distinguishes an omitted argument from an explicit zero and rejects
+// invalid supplied values instead of silently turning them into zero.
+func optionalInt(args map[string]any, key string) (int, bool, error) {
+	v, ok := args[key]
+	if !ok {
+		return 0, false, nil
 	}
-	return getInt(args, key, 0), true
+
+	switch value := v.(type) {
+	case int:
+		return value, true, nil
+	case float64:
+		// JSON numbers arrive as float64. Parsing the decimal form also checks
+		// that the value is integral and fits in an int.
+		if parsed, err := strconv.Atoi(strconv.FormatFloat(value, 'f', -1, 64)); err == nil {
+			return parsed, true, nil
+		}
+	case string:
+		if parsed, err := strconv.Atoi(value); err == nil {
+			return parsed, true, nil
+		}
+	}
+
+	return 0, false, fmt.Errorf("%s must be an integer", key)
 }

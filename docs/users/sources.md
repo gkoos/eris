@@ -9,7 +9,7 @@ A source ID identifies a collection across runs. Keep it stable so filters and d
 | `file` | `path` | One supported local file |
 | `folder` | `path` | Local notes and documents below a directory |
 | `confluence2md` | `path` | Export manifest and the pages it lists |
-| `github` | `repository`, `branch` | One repository branch at a resolved commit |
+| `github` | `repository`, and `branch` or `commit` | One repository at a branch head or a pinned commit |
 | `confluence` | `seeds` | Confluence Cloud pages discovered from seed URLs |
 
 ## Files and folders
@@ -35,11 +35,12 @@ When the type is omitted, a new local source is detected from the path. A direct
 
 ```sh
 eris index --source handbook:github=acme/handbook@main --db ./handbook.db
+eris index --source handbook:github=acme/handbook@4b825dc642cb6eb9a060e54bf8d69288fbee4904 --db ./handbook.db
 ```
 
-Replace `acme/handbook@main` with the owner, repository and branch. Public repositories can work anonymously. For private access or higher rate limits, provide `GITHUB_TOKEN` in the indexing process environment. Use `ERIS_GITHUB_API_URL` for a GitHub Enterprise API endpoint.
+Replace `acme/handbook@main` with the owner, repository and branch, or with a full 40-character commit SHA to pin the source to that commit for repeatable builds. A pinned source never consults the branch head: its documents change only when the pin is edited. A github source takes a `branch` or a `commit`, not both. Public repositories can work anonymously. For private access or higher rate limits, provide `GITHUB_TOKEN` in the indexing process environment. Use `ERIS_GITHUB_API_URL` for a GitHub Enterprise API endpoint.
 
-No local clone is needed. Each run resolves one commit so a moving branch cannot mix revisions. Use `eris stats --source handbook --db ./handbook.db` to inspect the committed result. An unchanged commit can skip the tree scan. After an isolated failure, the next refresh checks the same commit again. At a new commit Eris compares blob IDs and downloads changed files. A full rebuild reads all blobs. See [GitHub retry behaviour](../integrators/failure-semantics.md).
+No local clone is needed. Each run reads one commit (the branch head when the run starts, or the pinned commit), so a moving branch cannot mix revisions. Use `eris stats --source handbook --db ./handbook.db` to inspect the committed result. An unchanged commit can skip the tree scan. After an isolated failure, the next refresh checks the same commit again. At a new commit Eris compares blob IDs and downloads changed files. A full rebuild reads all blobs. See [GitHub retry behaviour](../integrators/failure-semantics.md).
 
 ## Direct Confluence Cloud crawl
 

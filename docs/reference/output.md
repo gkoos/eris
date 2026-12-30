@@ -84,7 +84,7 @@ Nested fields:
 - `sources[].folder|metadataPath`: resolved input path and manifest path where applicable. Either field can be empty.
 - `sources[].pageCount|checkedFiles`: per-source counts. The top-level fields total them.
 - `attemptId`, `completedAt`, `outcome` and `warnings` describe the committed attempt. Check [source state](../integrators/source-lifecycle.md#reconcile-a-lost-response) when output is lost.
-- Remote fields can include `repository`, `branch`, `commitSha` or `seeds`. Incomplete discovery can add `incomplete`, `incompleteReasons` and `retainedPages`.
+- Remote fields can include `repository`, `branch` (tracked branch) or `commit` (pinned commit), `commitSha` (the commit the run read) or `seeds`. Incomplete discovery can add `incomplete`, `incompleteReasons` and `retainedPages`.
 - Optional `skippedFiles` and `failedFiles` count skipped items and isolated failures. See [failure handling](../integrators/failure-semantics.md).
 - optional `sources[].skipReasons`: the same files counted by reason, an object such as `{"encrypted": 1, "no text": 2}`. The reasons are `link`, `too large`, `not text`, `no text`, `encrypted`, `corrupt`, `unsupported`, `unreadable` and `timeout`. New reasons may be added.
 - optional `sources[].unreadableFiles`: files of the `encrypted`, `corrupt`, `unsupported`, `timeout` or `unreadable` reasons. Whatever the index already holds for them is kept instead of deleted. They are also counted in `skippedFiles`.

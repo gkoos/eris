@@ -27,7 +27,7 @@ The table assumes an existing compatible index. An individual failure can be par
 | Partial extraction with usable text | Available text is indexed with a warning. | Inspect partial document details. A warning alone does not imply `hasFailures`. |
 | GitHub blob fails in isolation | Failed item is removed and `hasFailures` allows retry at the same commit. | Refresh the source again. Inspect `commitSha` and the failure flag. |
 | Every eligible GitHub blob fails individually | The source can commit zero documents with `success_with_warnings`, the commit SHA and `hasFailures: true`. | Retry even when the branch has not moved. |
-| GitHub tree truncated, branch unavailable or source-wide outage | No new checkpoint or published changes. | Fix access or wait for recovery, then retry the source. |
+| GitHub tree truncated, branch or commit unavailable or source-wide outage | No new checkpoint or published changes. | Fix access or wait for recovery, then retry the source. |
 | Direct Confluence page fails individually | The failed page can be removed. Incomplete discovery protects previously indexed pages not reached. | Check warnings and recrawl. Confirmed deletions can still apply. |
 | Confluence seed failure, invalid credentials, outage or rate limiting aborts the source | Previous published content and source state remain. | Fix credentials or wait before retrying. |
 | Embedding or write failure before commit | Changes roll back. A failed replacement build keeps the live index. | Correct the provider or storage problem. Reconcile if the response was lost. |

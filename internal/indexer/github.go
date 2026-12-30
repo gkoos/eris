@@ -15,6 +15,8 @@ import (
 type githubSource interface {
 	// Resolve returns the commit a branch points at.
 	Resolve(ctx context.Context, repo string, branch string) (string, error)
+	// Commit returns the commit a full SHA names, failing when it does not exist.
+	Commit(ctx context.Context, repo string, sha string) (string, error)
 	// Tree lists the files of one commit with their blob ids.
 	Tree(ctx context.Context, repo string, commit string, opts github.TreeOptions) (acquire.Listing, error)
 	// Open reads one blob, capped at maxSize when that is above zero.
@@ -61,14 +63,15 @@ func (g githubItems) Open(key string, maxSize int64) (itemHandle, int64, error) 
 
 // loadGitHub reads one github source at a single commit.
 //
-// The run is pinned to the commit the branch points at when it starts, so a branch that moves
-// while the source is being read cannot mix two trees. A blob the index already holds
-// completely at the same path and blob id is kept without being downloaded again, which is
-// also how a partial extraction keeps the warning it already reported. A path the tree no
-// longer lists, or no longer makes eligible, is simply absent from the corpus, so the caller
-// removes it from the index. A blob that cannot be downloaded or extracted completely is
-// counted as failed and is not kept either: a remote source removes what it held for the
-// item and retries on the next run.
+// The run is pinned to the commit the branch points at when it starts, or to the configured
+// commit for a pinned source, so a branch that moves while the source is being read cannot
+// mix two trees. A blob the index already holds completely at the same path and blob id is
+// kept without being downloaded again, which is also how a partial extraction keeps the
+// warning it already reported. A path the tree no longer lists, or no longer makes
+// eligible, is simply absent from the corpus, so the caller removes it from the index. A
+// blob that cannot be downloaded or extracted completely is counted as failed and is not
+// kept either: a remote source removes what it held for the item and retries on the next
+// run.
 //
 // A failure of the source itself, such as an unreachable repository or a tree that cannot be
 // listed completely, is returned as an error, and the caller commits nothing.
@@ -78,7 +81,13 @@ func loadGitHub(ctx context.Context, source Source, chunkSize int, overlap int, 
 	}
 	load := opts.GitHub
 
-	commit, err := load.Client.Resolve(ctx, source.Repository, source.Branch)
+	var commit string
+	var err error
+	if source.Commit != "" {
+		commit, err = load.Client.Commit(ctx, source.Repository, source.Commit)
+	} else {
+		commit, err = load.Client.Resolve(ctx, source.Repository, source.Branch)
+	}
 	if err != nil {
 		return Corpus{}, err
 	}

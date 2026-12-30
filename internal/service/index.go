@@ -79,9 +79,11 @@ type SourceResult struct {
 	FailedFiles int
 	// CommitSHA is the commit a github source was read at.
 	CommitSHA string
-	// Repository and Branch identify a github source; both are empty for every other type.
+	// Repository, with Branch or Commit, identifies a github source; all are empty for every
+	// other type.
 	Repository string
 	Branch     string
+	Commit     string
 	// Seeds are the crawl seeds of a confluence source.
 	Seeds []string
 	// Incomplete reports that a direct Confluence crawl did not finish discovery.
@@ -226,6 +228,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			CheckedFiles: summary.MarkdownChecked,
 			Repository:   source.Repository,
 			Branch:       source.Branch,
+			Commit:       source.Commit,
 			Seeds:        source.Seeds,
 		})
 	}

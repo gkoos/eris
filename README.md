@@ -66,7 +66,7 @@ Give each source a stable ID. These examples use separate databases so you can t
 | Single file | `eris index --source guide:file=./notes/deploy.txt --db ./guide.db` |
 | Folder | `eris index --source team:folder=./notes --db ./team.db` |
 | [confluence2md](https://github.com/gkoos/confluence2md) export with `metadata.json` | `eris index --source archive:confluence2md=./output --db ./archive.db` |
-| GitHub branch | `eris index --source docs:github=acme/handbook@main --db ./repo.db` |
+| GitHub branch | `eris index --source docs:github=acme/handbook@main --db ./repo.db` (or `@<commit sha>` to pin one commit) |
 | Confluence Cloud | `eris index --source wiki:confluence=https://acme.atlassian.net/wiki/spaces/DOCS/pages/123/Page --db ./wiki.db` |
 
 For remote sources, see [GitHub authentication](docs/users/sources.md#github) and [Confluence authentication](docs/users/sources.md#direct-confluence-cloud-crawl). For local documents, check the [supported formats and extraction limits](docs/reference/supported-formats.md).

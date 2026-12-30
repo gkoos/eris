@@ -74,8 +74,8 @@ type SourceWeight struct {
 }
 
 // Source is one source to index. Which fields apply depends on its type: a local path for
-// file, folder and confluence2md, a repository and branch for github, and crawl seeds for
-// confluence. Credentials never belong here.
+// file, folder and confluence2md, a repository with a branch or a commit for github, and
+// crawl seeds for confluence. Credentials never belong here.
 type Source struct {
 	ID string `mapstructure:"id"`
 	// Type is one of file, folder, confluence2md, confluence and github. A source
@@ -85,6 +85,7 @@ type Source struct {
 	Path       string   `mapstructure:"path"`
 	Repository string   `mapstructure:"repository"`
 	Branch     string   `mapstructure:"branch"`
+	Commit     string   `mapstructure:"commit"`
 	Seeds      []string `mapstructure:"seeds"`
 }
 

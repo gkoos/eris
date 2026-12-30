@@ -130,7 +130,7 @@ func (g *fakeGitHub) asked() []string {
 	return append([]string(nil), g.requests...)
 }
 
-// askedOfKind lists the requests of one kind: "ref", "tree" or "blob".
+// askedOfKind lists the requests of one kind: "ref", "commit", "tree" or "blob".
 func (g *fakeGitHub) askedOfKind(kind string) []string {
 	out := []string{}
 	for _, request := range g.asked() {
@@ -163,6 +163,20 @@ func (g *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeGitHubJSON(w, map[string]any{"object": map[string]any{"sha": commit, "type": "commit"}})
+	case strings.HasPrefix(path, "commits/"):
+		commit := strings.TrimPrefix(path, "commits/")
+		g.requests = append(g.requests, "commit "+commit)
+		if status, ok := g.refusing["commit:"+commit]; ok {
+			writeGitHubRefusal(w, status, "Server Error")
+
+			return
+		}
+		if _, ok := g.commits[commit]; !ok {
+			writeGitHubRefusal(w, http.StatusNotFound, "No commit found for SHA")
+
+			return
+		}
+		writeGitHubJSON(w, map[string]any{"sha": commit})
 	case strings.HasPrefix(path, "trees/"):
 		commit := strings.TrimPrefix(path, "trees/")
 		g.requests = append(g.requests, "tree "+commit)
@@ -1004,5 +1018,67 @@ func TestGitHubCancellationBeforeCommitLeavesThePriorResult(t *testing.T) {
 	}
 	if countResults(t, dbPath, "alpha") != 1 || countResults(t, dbPath, "apricot") != 0 {
 		t.Fatal("a cancelled attempt must not commit")
+	}
+}
+
+const (
+	pinnedSHA = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+	movedSHA  = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+)
+
+func TestGitHubPinnedCommitIsReadWithoutResolvingTheBranch(t *testing.T) {
+	api := newFakeGitHub(t)
+	api.publish("main", pinnedSHA, map[string]string{"a.md": "# A\n\nalpha pinned"})
+	api.publish("main", movedSHA, map[string]string{"a.md": "# A\n\napricot moved"})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	pinned := []indexer.Source{{ID: "gh", Type: indexer.TypeGitHub, Repository: testRepo, Commit: pinnedSHA}}
+
+	if _, err := indexGitHub(t, api, pinned, dbPath, nil); err != nil {
+		t.Fatalf("first index: %v", err)
+	}
+
+	if refs := api.askedOfKind("ref"); len(refs) != 0 {
+		t.Fatalf("ref requests = %v, a pinned source never resolves a branch", refs)
+	}
+	if commits := api.askedOfKind("commit"); !slices.Equal(commits, []string{"commit " + pinnedSHA}) {
+		t.Fatalf("commit requests = %v, want the pinned commit checked", commits)
+	}
+	if state := sourceStateOf(t, dbPath, "gh"); state.CommitSHA != pinnedSHA {
+		t.Fatalf("state = %+v, want the pinned commit recorded", state)
+	}
+	if countResults(t, dbPath, "pinned") != 1 || countResults(t, dbPath, "moved") != 0 {
+		t.Fatal("the pinned commit's content must be indexed, not the branch head's")
+	}
+
+	// The same pin again reads no tree: the checkpoint already holds that commit.
+	api.clearRequests()
+	if _, err := indexGitHub(t, api, pinned, dbPath, nil); err != nil {
+		t.Fatalf("second index: %v", err)
+	}
+	if trees := api.askedOfKind("tree"); len(trees) != 0 {
+		t.Fatalf("tree requests = %v, an unchanged pinned commit reads no tree", trees)
+	}
+}
+
+func TestGitHubUnknownPinnedCommitFailsTheSourceAndKeepsTheDocuments(t *testing.T) {
+	api := newFakeGitHub(t)
+	api.publish("main", pinnedSHA, map[string]string{"a.md": "# A\n\nalpha"})
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	if _, err := indexGitHub(t, api, githubSources("gh"), dbPath, nil); err != nil {
+		t.Fatalf("first index: %v", err)
+	}
+
+	// The pin names a commit the repository does not hold, as after a force push or a typo.
+	missing := "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+	pinned := []indexer.Source{{ID: "gh", Type: indexer.TypeGitHub, Repository: testRepo, Commit: missing}}
+	_, err := indexGitHub(t, api, pinned, dbPath, nil)
+	if err == nil || !strings.Contains(err.Error(), "No commit found for SHA") {
+		t.Fatalf("err = %v, want the unknown commit refused by the API", err)
+	}
+	if state := sourceStateOf(t, dbPath, "gh"); state.CommitSHA != pinnedSHA || state.HasFailures {
+		t.Fatalf("state = %+v, want the checkpoint untouched", state)
+	}
+	if countResults(t, dbPath, "alpha") != 1 {
+		t.Fatal("the index must keep the last good documents")
 	}
 }

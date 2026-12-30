@@ -52,6 +52,17 @@ func TestParseSourceSpecReadsAGitHubSource(t *testing.T) {
 	}
 }
 
+func TestParseSourceSpecReadsAPinnedCommit(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	source, err := ParseSourceSpec("docs:github=acme/docs@" + strings.ToUpper(sha))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if source.Repository != "acme/docs" || source.Commit != sha || source.Branch != "" {
+		t.Fatalf("source = %+v, want the commit pinned and no branch", source)
+	}
+}
+
 func TestParseSourceSpecReadsAConfluenceSource(t *testing.T) {
 	source, err := ParseSourceSpec(" corp : confluence = https://tenant.atlassian.net/wiki/spaces/DOCS/pages/123 ")
 	if err != nil {
@@ -80,30 +91,45 @@ func TestNormalizeSourcesTrimsConfluenceSeeds(t *testing.T) {
 	}
 }
 
+func TestNormalizeSourcesTrimsAndLowercasesACommit(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	sources, err := NormalizeSources([]Source{{ID: "a", Type: TypeGitHub, Repository: "o/r", Commit: "  " + strings.ToUpper(sha) + "  "}})
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if sources[0].Commit != sha || sources[0].Branch != "" {
+		t.Fatalf("source = %+v, want the lowercased commit", sources[0])
+	}
+}
+
 func TestNormalizeSourcesRejectsBadInput(t *testing.T) {
 	cases := map[string]struct {
 		sources []Source
 		want    string
 	}{
-		"empty list":                 {nil, "at least one source"},
-		"missing id":                 {[]Source{{Folder: "x"}}, "no id"},
-		"slash in id":                {[]Source{{ID: "a/b", Folder: "x"}}, "may only use"},
-		"equals in id":               {[]Source{{ID: "a=b", Folder: "x"}}, "may only use"},
-		"leading dash":               {[]Source{{ID: "-a", Folder: "x"}}, "may only use"},
-		"too long":                   {[]Source{{ID: strings.Repeat("a", 65), Folder: "x"}}, "longer than"},
-		"duplicate id":               {[]Source{{ID: "a", Folder: "x"}, {ID: "a", Folder: "y"}}, "more than once"},
-		"unknown type":               {[]Source{{ID: "a", Type: "sharepoint", Folder: "x"}}, "unsupported type"},
-		"old files name":             {[]Source{{ID: "a", Type: "files", Folder: "x"}}, "unsupported type"},
-		"missing folder":             {[]Source{{ID: "a"}}, "no type and no path"},
-		"local type without a path":  {[]Source{{ID: "a", Type: TypeFolder}}, "no path"},
-		"folder with a repository":   {[]Source{{ID: "a", Type: TypeFolder, Folder: "x", Repository: "o/r"}}, "no repository or branch"},
-		"folder with seeds":          {[]Source{{ID: "a", Type: TypeFolder, Folder: "x", Seeds: []string{"https://x"}}}, "no crawl seeds"},
-		"github with a path":         {[]Source{{ID: "a", Type: TypeGitHub, Folder: "x", Repository: "o/r", Branch: "main"}}, "no local path"},
-		"github without a branch":    {[]Source{{ID: "a", Type: TypeGitHub, Repository: "o/r"}}, "repository and a branch"},
-		"confluence without seeds":   {[]Source{{ID: "a", Type: TypeConfluence}}, "at least one crawl seed"},
-		"confluence with a branch":   {[]Source{{ID: "a", Type: TypeConfluence, Branch: "main", Seeds: []string{"https://x"}}}, "no repository or branch"},
-		"confluence with a bad seed": {[]Source{{ID: "a", Type: TypeConfluence, Seeds: []string{"not a url"}}}, "not a valid URL"},
-		"confluence with no host":    {[]Source{{ID: "a", Type: TypeConfluence, Seeds: []string{"https://"}}}, "not a valid URL"},
+		"empty list":                    {nil, "at least one source"},
+		"missing id":                    {[]Source{{Folder: "x"}}, "no id"},
+		"slash in id":                   {[]Source{{ID: "a/b", Folder: "x"}}, "may only use"},
+		"equals in id":                  {[]Source{{ID: "a=b", Folder: "x"}}, "may only use"},
+		"leading dash":                  {[]Source{{ID: "-a", Folder: "x"}}, "may only use"},
+		"too long":                      {[]Source{{ID: strings.Repeat("a", 65), Folder: "x"}}, "longer than"},
+		"duplicate id":                  {[]Source{{ID: "a", Folder: "x"}, {ID: "a", Folder: "y"}}, "more than once"},
+		"unknown type":                  {[]Source{{ID: "a", Type: "sharepoint", Folder: "x"}}, "unsupported type"},
+		"old files name":                {[]Source{{ID: "a", Type: "files", Folder: "x"}}, "unsupported type"},
+		"missing folder":                {[]Source{{ID: "a"}}, "no type and no path"},
+		"local type without a path":     {[]Source{{ID: "a", Type: TypeFolder}}, "no path"},
+		"folder with a repository":      {[]Source{{ID: "a", Type: TypeFolder, Folder: "x", Repository: "o/r"}}, "no repository, branch or commit"},
+		"folder with seeds":             {[]Source{{ID: "a", Type: TypeFolder, Folder: "x", Seeds: []string{"https://x"}}}, "no crawl seeds"},
+		"folder with a commit":          {[]Source{{ID: "a", Type: TypeFolder, Folder: "x", Commit: "0123456789abcdef0123456789abcdef01234567"}}, "no repository, branch or commit"},
+		"github with a path":            {[]Source{{ID: "a", Type: TypeGitHub, Folder: "x", Repository: "o/r", Branch: "main"}}, "no local path"},
+		"github without a branch":       {[]Source{{ID: "a", Type: TypeGitHub, Repository: "o/r"}}, "needs a branch or a commit"},
+		"github without a repository":   {[]Source{{ID: "a", Type: TypeGitHub, Branch: "main"}}, "needs a repository"},
+		"github with branch and commit": {[]Source{{ID: "a", Type: TypeGitHub, Repository: "o/r", Branch: "main", Commit: "0123456789abcdef0123456789abcdef01234567"}}, "branch or a commit, not both"},
+		"github with a short commit":    {[]Source{{ID: "a", Type: TypeGitHub, Repository: "o/r", Commit: "0123abc"}}, "full 40-character SHA"},
+		"confluence without seeds":      {[]Source{{ID: "a", Type: TypeConfluence}}, "at least one crawl seed"},
+		"confluence with a branch":      {[]Source{{ID: "a", Type: TypeConfluence, Branch: "main", Seeds: []string{"https://x"}}}, "no repository, branch or commit"},
+		"confluence with a bad seed":    {[]Source{{ID: "a", Type: TypeConfluence, Seeds: []string{"not a url"}}}, "not a valid URL"},
+		"confluence with no host":       {[]Source{{ID: "a", Type: TypeConfluence, Seeds: []string{"https://"}}}, "not a valid URL"},
 	}
 
 	for name, tc := range cases {

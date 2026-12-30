@@ -1,0 +1,67 @@
+{
+  "checkedFiles": 1,
+  "chunkWrites": 1,
+  "command": "index",
+  "dbPath": "/work/shared.db",
+  "dbStats": {
+    "runs": 1,
+    "documents": 1,
+    "chunks": 1,
+    "embeddings": 1,
+    "vectorReady": true,
+    "vectorName": "bow-local:fnv1a@256",
+    "vectorCapability": "lexical",
+    "embeddingModels": [
+      {
+        "name": "bow-local:fnv1a@256",
+        "dimension": 256,
+        "chunks": 1
+      }
+    ],
+    "sources": [
+      {
+        "id": "team",
+        "type": "folder",
+        "documents": 1,
+        "chunks": 1
+      }
+    ]
+  },
+  "documents": {
+    "deleted": 0,
+    "inserted": 1,
+    "metadata": 0,
+    "skipped": 0,
+    "updated": 0
+  },
+  "embedding": {
+    "capability": "lexical",
+    "dimension": 256,
+    "provider": "bow-local:fnv1a@256",
+    "pruned": 0,
+    "source": "config",
+    "written": 1
+  },
+  "incremental": false,
+  "pageCount": 1,
+  "rebuild": false,
+  "runId": "55acf5243dc6e8f1",
+  "schemaVersion": "2",
+  "scoped": true,
+  "sources": [
+    {
+      "attemptId": "job-18",
+      "checkedFiles": 1,
+      "completedAt": "2026-12-28T13:17:07.9532279Z",
+      "folder": "/work/notes",
+      "id": "team",
+      "metadataPath": "",
+      "outcome": "success",
+      "pageCount": 1,
+      "type": "folder",
+      "warnings": []
+    }
+  ],
+  "staged": true,
+  "status": "phase4-ready"
+}

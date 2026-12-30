@@ -1,0 +1,81 @@
+{
+  "command": "query",
+  "count": 1,
+  "dbPath": "./shared.db",
+  "explain": [
+    "mode=hybrid",
+    "fusion=weighted",
+    "alpha=0.70",
+    "rrf-k=60",
+    "expand=0",
+    "returned=1",
+    "source-weights=policy=1.25",
+    "top chunk=policy/policy.txt:000000 fused=1.0000 lexical=1.0000 vector=1.0000",
+    "top weighted-components lex=0.7000 vec=0.3000"
+  ],
+  "facets": {
+    "source": {
+      "policy": 1,
+      "team": 1
+    }
+  },
+  "pagination": {
+    "limit": 1,
+    "offset": 0
+  },
+  "request": {
+    "Text": "deployment",
+    "Mode": "hybrid",
+    "Fusion": "weighted",
+    "Alpha": 0.7,
+    "RRFK": 60,
+    "TopK": 5,
+    "Offset": 0,
+    "Limit": 1,
+    "CandidateK": 30,
+    "Expand": 0,
+    "Group": "document",
+    "Facets": [
+      "source"
+    ],
+    "Filters": {
+      "SpaceKey": "",
+      "PageID": "",
+      "FromDate": "",
+      "ToDate": "",
+      "Candidate": 0
+    },
+    "SourceWeights": {
+      "policy": 1.25
+    }
+  },
+  "results": [
+    {
+      "rank": 1,
+      "chunkId": "policy/policy.txt:000000",
+      "documentId": "policy/policy.txt",
+      "pageId": "policy.txt",
+      "title": "policy",
+      "localPath": "policy.txt",
+      "spaceKey": "",
+      "sourceId": "policy",
+      "sourceType": "file",
+      "sourceUrl": "",
+      "revision": "2026-12-28T13:16:48Z",
+      "chunkText": "Deployment requires approval.",
+      "chunkIndex": 0,
+      "sectionIndex": 0,
+      "lexicalScore": 1,
+      "vectorScore": 1,
+      "fusedScore": 1,
+      "fusion": "weighted",
+      "sourceWeight": 1.25,
+      "chunkCount": 1,
+      "metadata": {
+        "lastModifiedAt": "2026-12-28T13:16:48Z"
+      }
+    }
+  ],
+  "schemaVersion": "1",
+  "total": 2
+}

@@ -1,0 +1,23 @@
+# Eris usage and reference
+
+[Open the current guide](reference/cli.md) · [All documentation](README.md)
+
+- <a id="commands-and-configuration"></a>[Commands and configuration](reference/cli.md)
+- <a id="cli-usage"></a>[CLI Usage](reference/cli.md)
+- <a id="indexing-a-github-repository-branch"></a>[Indexing a GitHub Repository Branch](users/sources.md#github)
+- <a id="indexing-a-confluence-site-directly"></a>[Indexing a Confluence Site Directly](users/sources.md#direct-confluence-cloud-crawl)
+- <a id="configuration-file"></a>[Configuration File](users/configuration.md)
+- <a id="go-api"></a>[Go API](integrators/go-api.md)
+- <a id="how-it-works"></a>[How It Works](contributors/architecture.md)
+- <a id="input-contract"></a>[Input Contract](users/sources.md#confluence-exports)
+- <a id="several-sources-in-one-index"></a>[Several sources in one index](integrators/source-lifecycle.md)
+- <a id="source-types"></a>[Source types](users/sources.md)
+- <a id="github-sources"></a>[GitHub sources](users/sources.md#github)
+- <a id="confluence-sources"></a>[Confluence sources](users/sources.md#direct-confluence-cloud-crawl)
+- <a id="plain-folders-of-files"></a>[Plain folders of files](users/sources.md#files-and-folders)
+- <a id="documents"></a>[Documents](reference/supported-formats.md)
+- <a id="indexing-flow"></a>[Indexing Flow](contributors/architecture.md#trace-an-incremental-write)
+- <a id="query-flow"></a>[Query Flow](contributors/retrieval.md)
+- <a id="output-contracts"></a>[Output Contracts](reference/output.md)
+- <a id="limitations-and-sizing-guidance"></a>[Limitations and Sizing Guidance](reference/performance.md#estimate-storage)
+- <a id="embedding-provider-setup"></a>[Embedding Provider Setup](users/embedding-providers.md)

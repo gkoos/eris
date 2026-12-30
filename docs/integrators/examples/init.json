@@ -1,0 +1,6 @@
+{
+  "command": "rebuild-init",
+  "dbPath": "/work/shared.db",
+  "replaced": false,
+  "schemaVersion": "1"
+}

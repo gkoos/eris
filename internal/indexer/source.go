@@ -54,6 +54,9 @@ const maxSourceIDLength = 64
 // with a slash, and inside a --source value, which joins them to a folder with '='.
 var sourceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
+// commitSHAPattern matches a full commit SHA-1; a github source pinned to a commit is given one of these instead of a branch.
+var commitSHAPattern = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+
 // Source is one folder an index is built from. Its id namespaces every document it
 // contributes, so two sources can hold pages with the same key without colliding.
 type Source struct {
@@ -61,9 +64,11 @@ type Source struct {
 	Type string
 	// Folder is the local path of a file, folder or confluence2md source.
 	Folder string
-	// Repository ("owner/name") and Branch identify a github source.
+	// Repository ("owner/name") identifies a github source, with the Branch it tracks or
+	// the Commit it is pinned to; a source names one of the two.
 	Repository string
 	Branch     string
+	Commit     string
 	// Seeds are the start URLs of a confluence crawl.
 	Seeds []string
 }
@@ -76,12 +81,13 @@ func SingleSource(folder string) []Source {
 
 // ParseSourceSpec reads an "id=folder" or "id:type=folder" flag value. Without a type,
 // the type is detected from the folder. A github source carries no folder, so it is written
-// "id:github=owner/name@branch". A confluence source carries one seed URL per flag:
+// "id:github=owner/name@branch", or "id:github=owner/name@<commit sha>" to pin one commit.
+// A confluence source carries one seed URL per flag:
 // "id:confluence=https://site/spaces/S/pages/123".
 func ParseSourceSpec(spec string) (Source, error) {
 	name, input, found := strings.Cut(spec, "=")
 	if !found {
-		return Source{}, fmt.Errorf("source %q must be written id=folder, id:type=folder, id:github=owner/name@branch or id:confluence=<seed URL>", spec)
+		return Source{}, fmt.Errorf("source %q must be written id=folder, id:type=folder, id:github=owner/name@branch or id:github=owner/name@<commit sha> or id:confluence=<seed URL>", spec)
 	}
 
 	id, sourceType, _ := strings.Cut(name, ":")
@@ -89,12 +95,17 @@ func ParseSourceSpec(spec string) (Source, error) {
 	input = strings.TrimSpace(input)
 
 	if source.Type == TypeGitHub {
-		repository, branch, ok := strings.Cut(input, "@")
-		if !ok || strings.TrimSpace(repository) == "" || strings.TrimSpace(branch) == "" {
-			return Source{}, fmt.Errorf("source %q of type github must be written id:github=owner/name@branch", spec)
+		repository, ref, ok := strings.Cut(input, "@")
+		if !ok || strings.TrimSpace(repository) == "" || strings.TrimSpace(ref) == "" {
+			return Source{}, fmt.Errorf("source %q of type github must be written id:github=owner/name@branch or id:github=owner/name@<commit sha>", spec)
 		}
 		source.Repository = strings.TrimSpace(repository)
-		source.Branch = strings.TrimSpace(branch)
+		// A full commit SHA pins the source; anything else names a branch.
+		if commitSHAPattern.MatchString(strings.TrimSpace(ref)) {
+			source.Commit = strings.ToLower(strings.TrimSpace(ref))
+		} else {
+			source.Branch = strings.TrimSpace(ref)
+		}
 
 		return source, nil
 	}
@@ -135,12 +146,18 @@ func validateKind(source Source) error {
 		return fmt.Errorf("source %q has no path", source.ID)
 	case !local && source.Folder != "":
 		return fmt.Errorf("source %q of type %q takes no local path", source.ID, source.Type)
-	case source.Type != TypeGitHub && (source.Repository != "" || source.Branch != ""):
-		return fmt.Errorf("source %q of type %q takes no repository or branch", source.ID, source.Type)
+	case source.Type != TypeGitHub && (source.Repository != "" || source.Branch != "" || source.Commit != ""):
+		return fmt.Errorf("source %q of type %q takes no repository, branch or commit", source.ID, source.Type)
 	case source.Type != TypeConfluence && len(source.Seeds) > 0:
 		return fmt.Errorf("source %q of type %q takes no crawl seeds", source.ID, source.Type)
-	case source.Type == TypeGitHub && (source.Repository == "" || source.Branch == ""):
-		return fmt.Errorf("source %q needs a repository and a branch", source.ID)
+	case source.Type == TypeGitHub && source.Repository == "":
+		return fmt.Errorf("source %q needs a repository", source.ID)
+	case source.Type == TypeGitHub && source.Branch != "" && source.Commit != "":
+		return fmt.Errorf("source %q takes a branch or a commit, not both", source.ID)
+	case source.Type == TypeGitHub && source.Branch == "" && source.Commit == "":
+		return fmt.Errorf("source %q needs a branch or a commit", source.ID)
+	case source.Type == TypeGitHub && source.Commit != "" && !commitSHAPattern.MatchString(source.Commit):
+		return fmt.Errorf("source %q commit %q must be a full 40-character SHA", source.ID, source.Commit)
 	case source.Type == TypeConfluence && len(source.Seeds) == 0:
 		return fmt.Errorf("source %q needs at least one crawl seed", source.ID)
 	}
@@ -214,6 +231,7 @@ func normalizeSources(sources []Source, detect bool) ([]Source, error) {
 
 		source.Repository = strings.TrimSpace(source.Repository)
 		source.Branch = strings.TrimSpace(source.Branch)
+		source.Commit = strings.ToLower(strings.TrimSpace(source.Commit))
 		if source.Type == "" && detect {
 			if source.Folder == "" {
 				return nil, fmt.Errorf("source %q has no type and no path to detect one from", source.ID)

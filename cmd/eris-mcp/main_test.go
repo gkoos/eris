@@ -361,3 +361,57 @@ func builtinDefaults(t *testing.T) indexerapi.QueryRequest {
 	}
 	return defaults
 }
+
+func TestQueryRequestFromArgsValidatesOptionalIntegers(t *testing.T) {
+	invalid := []struct {
+		name  string
+		value any
+	}{
+		{name: "text", value: "bad"},
+		{name: "null", value: nil},
+		{name: "boolean", value: true},
+		{name: "fraction", value: float64(1.5)},
+		{name: "overflow", value: float64(1e100)},
+	}
+
+	for _, key := range []string{"depthMin", "depthMax", "embeddingDim"} {
+		for _, tc := range invalid {
+			t.Run(key+"/"+tc.name, func(t *testing.T) {
+				_, err := queryRequestFromArgs("page", map[string]any{key: tc.value}, time.Now().UTC(), builtinDefaults(t))
+				if err == nil || !strings.Contains(err.Error(), key) {
+					t.Fatalf("expected an error naming %s for %#v, got %v", key, tc.value, err)
+				}
+			})
+		}
+	}
+}
+
+func TestQueryRequestFromArgsPreservesOptionalIntegers(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  int
+	}{
+		{name: "zero", value: float64(0), want: 0},
+		{name: "JSON number", value: float64(5), want: 5},
+		{name: "integer", value: 5, want: 5},
+		{name: "string", value: "5", want: 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := map[string]any{"depthMin": tc.value, "depthMax": tc.value, "embeddingDim": tc.value}
+			req, err := queryRequestFromArgs("page", args, time.Now().UTC(), builtinDefaults(t))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if req.Filters.DepthMin == nil || *req.Filters.DepthMin != tc.want ||
+				req.Filters.DepthMax == nil || *req.Filters.DepthMax != tc.want || req.Embedding.Dimension != tc.want {
+				t.Fatalf("expected all optional integers to be %d, got %+v", tc.want, req)
+			}
+		})
+	}
+
+	req, err := queryRequestFromArgs("page", nil, time.Now().UTC(), builtinDefaults(t))
+	if err != nil || req.Filters.DepthMin != nil || req.Filters.DepthMax != nil {
+		t.Fatalf("omitted depth bounds must remain unset: %+v, %v", req.Filters, err)
+	}
+}

@@ -1,50 +1,37 @@
-# The Eris Platform
+# The Eris platform
 
-Tools that together form a local-first knowledge pipeline — from raw sources to AI-queryable search.
+[Documentation](README.md) · [Architecture](contributors/architecture.md) · [Integration options](integrators/overview.md)
 
 ## Overview
 
-| Tool | Role |
-|------|------|
-| [`confluence2md`](https://github.com/gkoos/confluence2md) | Crawls Confluence and exports pages as local Markdown files |
-| [`eris`](https://github.com/gkoos/eris) | Indexes `confluence2md` exports, folders of Markdown/text files and PDF/Office/RTF documents into a searchable SQLite database |
-| [`eris-mcp`](mcp.md) | Exposes the index to AI clients via the Model Context Protocol |
+Eris indexes local files, GitHub branches and Confluence content into a SQLite database. The optional [confluence2md](https://github.com/gkoos/confluence2md) crawler produces a portable Markdown export. You can also crawl Confluence directly from Eris.
 
 ## Architecture
 
-![Platform diagram](platform.svg)
+The [system diagram](../README.md#how-it-works) shows where the CLI, Go API and MCP server share the index. See [package boundaries](contributors/architecture.md#package-boundaries) for the implementation.
 
 ## Data Flow
 
-### 1. Collect — `confluence2md`, folders and documents
+<a id="1-collect--confluence2md-folders-and-documents"></a>
+<a id="2-index--eris"></a>
+<a id="3-serve--eris-mcp"></a>
 
-`confluence2md` authenticates to Confluence via the REST API, fetches pages and attachments, converts HTML to Markdown, and writes one `.md` file per page with stable filenames and deterministic YAML front matter. It produces a `metadata.json` link graph and an `index.md` start page.
+| Stage | What runs | Output |
+| --- | --- | --- |
+| Select sources | Choose a [source type](users/sources.md) and stable ID. For an export, complete the crawl before indexing. | A collection of files, a manifest, a pinned repository commit or a live crawl |
+| Build and refresh | `eris index` extracts text, splits documents into chunks and computes optional vectors. | A local database with stored text, metadata, full-text rows and embeddings |
+| Search | `eris query` or the [Go API](integrators/go-api.md) retrieves passages from the database. | Ranked passages and IDs for complete documents and sections |
+| Serve an assistant | `eris-mcp` exposes the [read tools](integrators/mcp-reference.md) over stdio. | Search, facets, inventory, statistics and paged text |
 
-Content does not have to come from Confluence: any folder of Markdown or text files is indexed as a `files` source, and PDF, Word, OpenDocument, PowerPoint, Excel and RTF documents are read by the built-in extractors.
-
-### 2. Index — `eris`
-
-Reads one or more sources, chunks each document, computes vector embeddings, builds FTS tables, and stores everything in a single local SQLite file. Supports lexical (BM25), vector (cosine), and hybrid retrieval. Can also be used as a Go library via its public `indexerapi` package.
-
-### 3. Serve — `eris-mcp`
-
-Wraps `eris` as a stdio MCP server. Receives search queries from any MCP-compatible AI client (VS Code Copilot, Claude Code, OpenAI Codex, etc.), queries the SQLite index with hybrid retrieval, and returns ranked results with score metadata.
+A reader sees published content. Run the writer again to pick up changes at the origin. A remote embedding provider receives input text. An AI client can send retrieved text to its model. See [credential and data boundaries](integrators/credentials.md).
 
 ## Quick Start
 
-```bash
-# 1. Crawl your Confluence space (optional — folders and documents work without it)
-confluence2md --config config.yaml
-
-# 2. Build the search index
-eris index ./output
-
-# 3. Configure your AI client to use the MCP server
-#    (see [docs/mcp.md](mcp.md) for VS Code / Claude Code setup)
-```
+[Install Eris](users/installation.md), [create the sample collection](users/quickstart.md) and [connect an assistant](users/mcp.md). To keep the index current, [schedule refreshes](users/operations.md).
 
 ## Repository Links
 
-- [confluence2md](https://github.com/gkoos/confluence2md) — crawler and converter
-- [eris](https://github.com/gkoos/eris) — hybrid search indexer
-- [eris-mcp](mcp.md) — MCP server for AI clients
+- [Eris CLI](../cmd/eris/)
+- [Eris MCP server](../cmd/eris-mcp/)
+- [Source connectors](../connectors/)
+- [Optional Confluence exporter](https://github.com/gkoos/confluence2md)

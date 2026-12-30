@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// githubStubAPI answers the three calls a github source makes: the branch, its tree and the
-// blobs of the tree.
+// githubStubAPI answers the calls a github source makes: the branch, a commit by SHA, its
+// tree and the blobs of the tree.
 func githubStubAPI(t *testing.T) *httptest.Server {
 	t.Helper()
 
@@ -19,6 +19,9 @@ func githubStubAPI(t *testing.T) *httptest.Server {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/git/ref/heads/main"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]any{"sha": "c1", "type": "commit"}})
+		case strings.Contains(r.URL.Path, "/git/commits/"):
+			parts := strings.Split(r.URL.Path, "/")
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": parts[len(parts)-1]})
 		case strings.Contains(r.URL.Path, "/git/trees/"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "c1", "truncated": false, "tree": []map[string]any{
 				{"path": "docs/a.md", "type": "blob", "mode": "100644", "sha": "b1", "size": 14},
@@ -95,5 +98,31 @@ func TestIndexRefusesAGitHubSourceWithoutARepositoryAndBranch(t *testing.T) {
 	})
 	if !strings.Contains(stderr, "owner/name@branch") {
 		t.Fatalf("stderr = %q, want the expected form named", stderr)
+	}
+}
+
+func TestIndexReadsAPinnedGitHubCommitFromTheConfigFile(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("GITHUB_TOKEN", "s3cret")
+	server := githubStubAPI(t)
+	t.Setenv("ERIS_GITHUB_API_URL", server.URL)
+	pinned := strings.Repeat("d4", 20)
+
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	configPath := writeConfigFile(t, "db:\n  path: '"+filepath.ToSlash(dbPath)+"'\nembedding:\n  provider: \"bow-local\"\nsources:\n"+
+		"  - id: \"gh\"\n    type: \"github\"\n    repository: \"acme/docs\"\n    commit: \""+pinned+"\"\n")
+	app := newTestApp(t)
+
+	payload := runJSON(t, app, "index", "--config", configPath, "--skip-embeddings", "--json")
+	sources, _ := payload["sources"].([]any)
+	if len(sources) != 1 {
+		t.Fatalf("sources = %+v, want one", payload["sources"])
+	}
+	source, _ := sources[0].(map[string]any)
+	if source["commit"] != pinned || source["commitSha"] != pinned {
+		t.Fatalf("source = %+v, want the pinned commit reported", source)
+	}
+	if _, ok := source["branch"]; ok {
+		t.Fatalf("source = %+v, a pinned source reports no branch", source)
 	}
 }

@@ -646,3 +646,73 @@ func TestResolveStopsOnCancellation(t *testing.T) {
 		t.Fatalf("requests = %v, want none after cancellation", got)
 	}
 }
+
+const testCommitSHA = "0123456789abcdef0123456789abcdef01234567"
+
+func TestCommitReturnsTheSHAForAFullCommit(t *testing.T) {
+	var recorded recorder
+	server := httptest.NewServer(recorded.wrap(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, http.StatusOK, map[string]any{"sha": testCommitSHA})
+	}))
+	defer server.Close()
+
+	commit, err := testClient(t, server.URL, Options{Token: "s3cret"}).Commit(context.Background(), "acme/docs", strings.ToUpper(testCommitSHA))
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if commit != testCommitSHA {
+		t.Fatalf("commit = %q, want %q", commit, testCommitSHA)
+	}
+	requests := recorded.seen()
+	if len(requests) != 1 || requests[0].URI != "/repos/acme/docs/git/commits/"+testCommitSHA {
+		t.Fatalf("requests = %+v", requests)
+	}
+}
+
+func TestCommitRefusesASHAItCannotRead(t *testing.T) {
+	for _, sha := range []string{"", "c1", strings.Repeat("z", 40), testCommitSHA + "0"} {
+		_, err := New(Options{}).Commit(context.Background(), "acme/docs", sha)
+		var sourceErr *acquire.SourceError
+		if !errors.As(err, &sourceErr) || !strings.Contains(err.Error(), "40-character") {
+			t.Fatalf("sha %q: err = %v, want a source failure about the SHA", sha, err)
+		}
+	}
+}
+
+func TestCommitReportsAMissingCommitAsASourceFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeRefusal(t, w, http.StatusNotFound, "No commit found for SHA")
+	}))
+	defer server.Close()
+
+	_, err := testClient(t, server.URL, Options{MaxRetries: -1}).Commit(context.Background(), "acme/docs", testCommitSHA)
+
+	_ = statusError(t, err, http.StatusNotFound)
+}
+
+func TestCommitRefusesAResponseThatNamesAnotherCommit(t *testing.T) {
+	other := strings.Repeat("f", 40)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, http.StatusOK, map[string]any{"sha": other})
+	}))
+	defer server.Close()
+
+	_, err := testClient(t, server.URL, Options{}).Commit(context.Background(), "acme/docs", testCommitSHA)
+	var sourceErr *acquire.SourceError
+	if !errors.As(err, &sourceErr) || !strings.Contains(err.Error(), "does not match requested SHA") {
+		t.Fatalf("err = %v, want a source failure about the mismatch", err)
+	}
+}
+
+func TestCommitRefusesAnEmptySHAResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, http.StatusOK, map[string]any{"sha": ""})
+	}))
+	defer server.Close()
+
+	// The empty sha fails the same comparison as any other wrong value.
+	_, err := testClient(t, server.URL, Options{}).Commit(context.Background(), "acme/docs", testCommitSHA)
+	if err == nil || !strings.Contains(err.Error(), "does not match requested SHA") {
+		t.Fatalf("err = %v, want the mismatch failure", err)
+	}
+}

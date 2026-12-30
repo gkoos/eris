@@ -24,8 +24,9 @@ db:
 # Sources to build one index from, each under its own id. A folder with a metadata.json
 # is crawler output (type confluence2md); any other folder is read as plain Markdown and
 # text files (type folder). The type is detected when omitted. A github source reads one
-# repository on one branch through the GitHub REST API and carries a repository and branch
-# instead of a path; its token is read from GITHUB_TOKEN, never from this file. A confluence
+# repository through the GitHub REST API and carries a repository and either a branch (to
+# track its head) or a full commit SHA (to pin it); its token is read from GITHUB_TOKEN,
+# never from this file. A confluence
 # source crawls the Confluence API directly from one or more seed pages; its credentials are
 # read from CONFLUENCE_USERNAME and CONFLUENCE_TOKEN (and CONFLUENCE_AUTH_MODE /
 # CONFLUENCE_CLOUD_ID when set), never from this file. Document ids are prefixed with the
@@ -44,6 +45,10 @@ db:
 #     type: github
 #     repository: acme/handbook
 #     branch: main
+#   - id: handbook-pinned
+#     type: github
+#     repository: acme/handbook
+#     commit: 9f1c2e7a4b6d8e0f3a5c7e9b1d3f5a7c9e1b3d5f
 #   - id: wiki
 #     type: confluence
 #     seeds:

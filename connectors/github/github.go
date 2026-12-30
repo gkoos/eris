@@ -142,6 +142,32 @@ func (c *Client) Resolve(ctx context.Context, repo string, branch string) (strin
 	return payload.Object.SHA, nil
 }
 
+// Commit returns the commit a full SHA names, so a source pinned to one fails at once when
+// the commit does not exist. The SHA is checked before any request is made.
+func (c *Client) Commit(ctx context.Context, repo string, sha string) (string, error) {
+	target := ref(repo, sha)
+	if err := checkRepo(repo); err != nil {
+		return "", c.sourceFailure(target, err)
+	}
+	sha = strings.ToLower(strings.TrimSpace(sha))
+	if !commitPattern.MatchString(sha) {
+		return "", c.sourceFailure(target, errors.New("commit must be a full 40-character SHA"))
+	}
+
+	var payload struct {
+		SHA string `json:"sha"`
+	}
+	if err := c.getJSON(ctx, commitPath(repo, sha), sourceRequest, target, &payload); err != nil {
+		return "", err
+	}
+	// A proxy or another host must not be able to swap the commit the pin names.
+	if !strings.EqualFold(strings.TrimSpace(payload.SHA), sha) {
+		return "", c.sourceFailure(target, errors.New("resolved commit does not match requested SHA"))
+	}
+
+	return sha, nil
+}
+
 // ResponseError is a failed GitHub response, with the token redacted out of its message.
 type ResponseError struct {
 	Status  int
@@ -461,6 +487,9 @@ func sleep(ctx context.Context, delay time.Duration) error {
 // repoSegmentPattern keeps an owner and a repository name to what a GitHub path can hold.
 var repoSegmentPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
+// commitPattern accepts a full commit SHA-1, upper or lower case.
+var commitPattern = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+
 // checkRepo refuses a repository that is not written "owner/name".
 func checkRepo(repo string) error {
 	owner, name, found := strings.Cut(strings.TrimSpace(repo), "/")
@@ -491,6 +520,11 @@ func refPath(repo string, branch string) string {
 // treePath is the tree endpoint of a tree or commit id.
 func treePath(repo string, sha string) string {
 	return "repos/" + repoPath(repo) + "/git/trees/" + url.PathEscape(sha)
+}
+
+// commitPath is the commit endpoint of a commit id.
+func commitPath(repo string, sha string) string {
+	return "repos/" + repoPath(repo) + "/git/commits/" + url.PathEscape(sha)
 }
 
 // blobPath is the blob endpoint of a blob id.

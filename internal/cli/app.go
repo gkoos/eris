@@ -110,7 +110,7 @@ func (a *App) runIndex(args []string) int {
 	progress := fs.Bool("progress", false, "Write one JSON progress event per line to stderr while indexing")
 	skipEmbeddings := fs.Bool("skip-embeddings", false, "Store no embeddings and leave the vector channel empty")
 	var sourceSpecs, onlyIDs stringListFlag
-	fs.Var(&sourceSpecs, "source", "Source to index as id=path, id:type=path (type file, folder or confluence2md, detected when omitted for a new source), id:github=owner/name@branch or id:confluence=<seed URL> (repeat with the same id for more seeds); repeatable. Replaces the folder argument and the sources in the configuration file")
+	fs.Var(&sourceSpecs, "source", "Source to index as id=path, id:type=path (type file, folder or confluence2md, detected when omitted for a new source), id:github=owner/name@branch or id:github=owner/name@<commit sha> to pin one commit, or id:confluence=<seed URL> (repeat with the same id for more seeds); repeatable. Replaces the folder argument and the sources in the configuration file")
 	fs.Var(&onlyIDs, "only", "Refresh only the configured source with this id; repeatable. Implies --scoped, and an id the configuration does not list is an error")
 	attemptID := fs.String("attempt-id", "", "Caller's id for this attempt, stored with each source's committed result (defaults to the run id)")
 	removeSource := fs.String("remove-source", "", "Remove every document of one source id from the index and exit; needs --db or db.path")
@@ -1110,12 +1110,17 @@ func reindexHint(sources []indexer.Source, dbPath, configPath string) string {
 }
 
 // sourceSpecs renders one source the way the --source flag takes it, so a hint repeats the
-// source exactly: a github source carries a repository and branch instead of a folder, and
-// a confluence source repeats the flag once per seed.
+// source exactly: a github source carries a repository with its branch or commit instead of
+// a folder, and a confluence source repeats the flag once per seed.
 func sourceSpecs(source indexer.Source) []string {
 	switch source.Type {
 	case indexer.TypeGitHub:
-		return []string{source.ID + ":" + indexer.TypeGitHub + "=" + source.Repository + "@" + source.Branch}
+		ref := source.Branch
+		if source.Commit != "" {
+			ref = source.Commit
+		}
+
+		return []string{source.ID + ":" + indexer.TypeGitHub + "=" + source.Repository + "@" + ref}
 	case indexer.TypeConfluence:
 		specs := make([]string, 0, len(source.Seeds))
 		for _, seed := range source.Seeds {
@@ -1252,7 +1257,7 @@ func selectConfiguredSources(ids []string, configured []config.Source) ([]indexe
 func indexerSource(source config.Source) indexer.Source {
 	return indexer.Source{
 		ID: source.ID, Type: source.Type, Folder: source.Path,
-		Repository: source.Repository, Branch: source.Branch, Seeds: source.Seeds,
+		Repository: source.Repository, Branch: source.Branch, Commit: source.Commit, Seeds: source.Seeds,
 	}
 }
 
@@ -1440,7 +1445,12 @@ func sourceResultsJSON(results []service.SourceResult) []map[string]any {
 		}
 		if result.Repository != "" {
 			entry["repository"] = result.Repository
-			entry["branch"] = result.Branch
+			if result.Branch != "" {
+				entry["branch"] = result.Branch
+			}
+			if result.Commit != "" {
+				entry["commit"] = result.Commit
+			}
 		}
 		if len(result.Seeds) > 0 {
 			entry["seeds"] = result.Seeds
@@ -1562,6 +1572,7 @@ func (a *App) printUsage(out *os.File) {
 	_, _ = fmt.Fprintln(out)
 	_, _ = fmt.Fprintln(out, "A github source is indexed from the repository API, with no clone and no git executable:")
 	_, _ = fmt.Fprintln(out, "  eris index --source docs:github=owner/name@main --db index.db")
+	_, _ = fmt.Fprintln(out, "  eris index --source docs:github=owner/name@<40-character commit sha> --db index.db   # pinned")
 	_, _ = fmt.Fprintln(out, "  The token, when one is needed, is read from GITHUB_TOKEN. ERIS_GITHUB_API_URL points")
 	_, _ = fmt.Fprintln(out, "  the client at a GitHub Enterprise host.")
 	_, _ = fmt.Fprintln(out)

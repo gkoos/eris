@@ -53,7 +53,7 @@ Without a path or source flags, Eris uses configured sources. An ordinary unscop
 | Recursive folder | `team:folder=./notes` |
 | Export with manifest | `archive:confluence2md=./output` |
 | GitHub branch | `handbook:github=acme/handbook@main` |
-| GitHub commit (pinned) | `handbook:github=acme/handbook@4b825dc642cb6eb9a060e54bf8d69288fbee4904` |
+| GitHub commit (pinned) | `handbook:github=acme/handbook@9f1c2e7a4b6d8e0f3a5c7e9b1d3f5a7c9e1b3d5f` |
 | Confluence Cloud seed | `wiki:confluence=https://acme.atlassian.net/wiki/spaces/DOCS/pages/123/Page` |
 
 Repeat a Confluence ID to add seed URLs to that crawl. Other IDs must be unique. A full 40-character commit SHA after `@` pins the source to that commit instead of naming a branch. See [source setup](../users/sources.md) and [credential scope](../integrators/credentials.md).

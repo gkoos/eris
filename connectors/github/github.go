@@ -160,11 +160,12 @@ func (c *Client) Commit(ctx context.Context, repo string, sha string) (string, e
 	if err := c.getJSON(ctx, commitPath(repo, sha), sourceRequest, target, &payload); err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(payload.SHA) == "" {
-		return "", c.sourceFailure(target, errors.New("the commit resolved to no SHA"))
+	// A proxy or another host must not be able to swap the commit the pin names.
+	if !strings.EqualFold(strings.TrimSpace(payload.SHA), sha) {
+		return "", c.sourceFailure(target, errors.New("resolved commit does not match requested SHA"))
 	}
 
-	return strings.ToLower(strings.TrimSpace(payload.SHA)), nil
+	return sha, nil
 }
 
 // ResponseError is a failed GitHub response, with the token redacted out of its message.

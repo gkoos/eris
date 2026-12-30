@@ -48,7 +48,7 @@ db:
 #   - id: handbook-pinned
 #     type: github
 #     repository: acme/handbook
-#     commit: 4b825dc642cb6eb9a060e54bf8d69288fbee4904
+#     commit: 9f1c2e7a4b6d8e0f3a5c7e9b1d3f5a7c9e1b3d5f
 #   - id: wiki
 #     type: confluence
 #     seeds:

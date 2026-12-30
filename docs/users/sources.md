@@ -35,7 +35,7 @@ When the type is omitted, a new local source is detected from the path. A direct
 
 ```sh
 eris index --source handbook:github=acme/handbook@main --db ./handbook.db
-eris index --source handbook:github=acme/handbook@4b825dc642cb6eb9a060e54bf8d69288fbee4904 --db ./handbook.db
+eris index --source handbook:github=acme/handbook@9f1c2e7a4b6d8e0f3a5c7e9b1d3f5a7c9e1b3d5f --db ./handbook.db
 ```
 
 Replace `acme/handbook@main` with the owner, repository and branch, or with a full 40-character commit SHA to pin the source to that commit for repeatable builds. A pinned source never consults the branch head: its documents change only when the pin is edited. A github source takes a `branch` or a `commit`, not both. Public repositories can work anonymously. For private access or higher rate limits, provide `GITHUB_TOKEN` in the indexing process environment. Use `ERIS_GITHUB_API_URL` for a GitHub Enterprise API endpoint.

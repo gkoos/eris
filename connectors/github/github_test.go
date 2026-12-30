@@ -687,17 +687,32 @@ func TestCommitReportsAMissingCommitAsASourceFailure(t *testing.T) {
 
 	_, err := testClient(t, server.URL, Options{MaxRetries: -1}).Commit(context.Background(), "acme/docs", testCommitSHA)
 
-	statusError(t, err, http.StatusNotFound)
+	_ = statusError(t, err, http.StatusNotFound)
 }
 
-func TestCommitReportsAnEmptySHABodyAsASourceFailure(t *testing.T) {
+func TestCommitRefusesAResponseThatNamesAnotherCommit(t *testing.T) {
+	other := strings.Repeat("f", 40)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, http.StatusOK, map[string]any{"sha": other})
+	}))
+	defer server.Close()
+
+	_, err := testClient(t, server.URL, Options{}).Commit(context.Background(), "acme/docs", testCommitSHA)
+	var sourceErr *acquire.SourceError
+	if !errors.As(err, &sourceErr) || !strings.Contains(err.Error(), "does not match requested SHA") {
+		t.Fatalf("err = %v, want a source failure about the mismatch", err)
+	}
+}
+
+func TestCommitRefusesAnEmptySHAResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(t, w, http.StatusOK, map[string]any{"sha": ""})
 	}))
 	defer server.Close()
 
+	// The empty sha fails the same comparison as any other wrong value.
 	_, err := testClient(t, server.URL, Options{}).Commit(context.Background(), "acme/docs", testCommitSHA)
-	if err == nil || !strings.Contains(err.Error(), "no SHA") {
-		t.Fatalf("err = %v, want the empty-sha failure", err)
+	if err == nil || !strings.Contains(err.Error(), "does not match requested SHA") {
+		t.Fatalf("err = %v, want the mismatch failure", err)
 	}
 }

@@ -81,10 +81,6 @@ func SingleSource(folder string) []Source {
 
 // ParseSourceSpec reads an "id=folder" or "id:type=folder" flag value. Without a type,
 // the type is detected from the folder. A github source carries no folder, so it is written
-// "id:github=owner/name@branch". A confluence source carries one seed URL per flag:
-// "id:confluence=https://site/spaces/S/pages/123".
-// ParseSourceSpec reads an "id=folder" or "id:type=folder" flag value. Without a type,
-// the type is detected from the folder. A github source carries no folder, so it is written
 // "id:github=owner/name@branch", or "id:github=owner/name@<commit sha>" to pin one commit.
 // A confluence source carries one seed URL per flag:
 // "id:confluence=https://site/spaces/S/pages/123".
@@ -142,7 +138,6 @@ func DetectType(path string) string {
 	return TypeFolder
 }
 
-// validateKind checks the fields a type needs and rejects those that belong to another.
 // validateKind checks the fields a type needs and rejects those that belong to another.
 func validateKind(source Source) error {
 	local := IsLocalType(source.Type)

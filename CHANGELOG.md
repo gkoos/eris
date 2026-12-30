@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.13.1](https://github.com/gkoos/eris/compare/v1.13.0...v1.13.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **mcp:** validate optional integer arguments ([#119](https://github.com/gkoos/eris/issues/119)) ([64dc9c3](https://github.com/gkoos/eris/commit/64dc9c30b93f66cd26bf86db4074a5be78c7fccf))
+
 ## [1.13.0](https://github.com/gkoos/eris/compare/v1.12.0...v1.13.0) (2026-12-30)
 
 

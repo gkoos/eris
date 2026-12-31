@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.14.0](https://github.com/gkoos/eris/compare/v1.13.1...v1.14.0) (2026-12-31)
+
+
+### Features
+
+* **api:** normalize document metadata and move connector fields into… ([#124](https://github.com/gkoos/eris/issues/124)) ([25ce03c](https://github.com/gkoos/eris/commit/25ce03c6549b32c51805f1c813d198b02de4f951))
+
 ## [1.13.1](https://github.com/gkoos/eris/compare/v1.13.0...v1.13.1) (2026-12-30)
 
 

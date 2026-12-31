@@ -26,10 +26,10 @@ func TestQueryReturnsResults(t *testing.T) {
 
 	_, _, err = db.UpsertDocumentWithChunks(ctx, database, db.DocumentRecord{
 		ID:             "p1",
-		PageID:         "p1",
+		ExternalID:     "p1",
 		Title:          "Alpha",
 		LocalPath:      "p1.md",
-		SpaceKey:       "ENG",
+		ContainerKey:   "ENG",
 		SourceURL:      "https://example.test/p1",
 		LastModifiedAt: "2026-01-01T00:00:00Z",
 		ContentHash:    "h1",
@@ -88,10 +88,10 @@ func TestQueryParityWithPublicAPI(t *testing.T) {
 
 	_, _, err = db.UpsertDocumentWithChunks(ctx, database, db.DocumentRecord{
 		ID:             "p1",
-		PageID:         "p1",
+		ExternalID:     "p1",
 		Title:          "Alpha",
 		LocalPath:      "p1.md",
-		SpaceKey:       "ENG",
+		ContainerKey:   "ENG",
 		SourceURL:      "https://example.test/p1",
 		LastModifiedAt: "2026-01-01T00:00:00Z",
 		ContentHash:    "h1",

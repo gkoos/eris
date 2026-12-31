@@ -10,7 +10,7 @@ func seedSourceDoc(t *testing.T, id, source, text string) (DocumentRecord, Chunk
 	t.Helper()
 
 	return DocumentRecord{
-			ID: id, PageID: "1", SourceID: source, SourceType: "confluence", Title: "Page", LocalPath: id + ".md",
+			ID: id, ExternalID: "1", SourceID: source, SourceType: "confluence", Title: "Page", LocalPath: id + ".md",
 			SourceURL: "https://example.test/" + id, LastModifiedAt: "2026-01-10T00:00:00Z", ContentHash: "h-" + id,
 		}, ChunkRecord{
 			ID: id + ":000000", ChunkIndex: 0, Text: text, ChunkHash: "c-" + id,

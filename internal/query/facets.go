@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	// FacetSpace buckets documents by space key.
-	FacetSpace = "space"
+	// FacetContainer buckets documents by container key.
+	FacetContainer = "container"
 	// FacetAuthor buckets documents by creator and last modifier.
 	FacetAuthor = "author"
 	// FacetSource buckets documents by source id.
@@ -19,7 +19,7 @@ const (
 )
 
 // FacetDimensions lists the dimensions a request may ask for, in documentation order.
-var FacetDimensions = []string{FacetSpace, FacetAuthor, FacetSource}
+var FacetDimensions = []string{FacetContainer, FacetAuthor, FacetSource}
 
 // Facets holds per-bucket document counts, keyed by dimension and then by bucket value.
 // It is nil unless the request asked for facets, so a default response stays unchanged.
@@ -105,8 +105,8 @@ func buildFacets(dimensions []string, results []Result, candidates map[string]db
 	return facets
 }
 
-// facetKey is the value a bucket is counted under. Space filtering is case-sensitive,
-// so space buckets keep their exact spelling: merging ENG and eng would report a count
+// facetKey is the value a bucket is counted under. Container filtering is case-sensitive,
+// so container buckets keep their exact spelling: merging ENG and eng would report a count
 // that filtering by either one cannot reproduce. Author filtering is case-insensitive,
 // so author buckets fold case and report the first spelling seen.
 func facetKey(dimension string, value string) string {
@@ -117,14 +117,14 @@ func facetKey(dimension string, value string) string {
 	return value
 }
 
-// facetValues returns the bucket values one result contributes to a dimension. Space is
+// facetValues returns the bucket values one result contributes to a dimension. Container is
 // a single stored column; author can be two, because a page usually has a creator and a
 // different last modifier.
 func facetValues(dimension string, result Result, candidates map[string]db.Candidate) []string {
 	switch dimension {
-	case FacetSpace:
-		if space := strings.TrimSpace(result.SpaceKey); space != "" {
-			return []string{space}
+	case FacetContainer:
+		if container := strings.TrimSpace(result.ContainerKey); container != "" {
+			return []string{container}
 		}
 	case FacetSource:
 		if source := strings.TrimSpace(result.SourceID); source != "" {

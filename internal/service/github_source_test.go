@@ -355,7 +355,7 @@ func TestGitHubFirstScanIndexesEligibleFilesAndRecordsTheCommit(t *testing.T) {
 	}
 
 	doc := documentRow(t, dbPath, "gh/docs/a.md")
-	if doc.BlobSHA != api.blobOf("c1", "docs/a.md") || doc.LocalPath != "docs/a.md" || doc.Title != "A" {
+	if doc.Revision != api.blobOf("c1", "docs/a.md") || doc.LocalPath != "docs/a.md" || doc.Title != "A" {
 		t.Fatalf("document = %+v, want the blob id and path recorded", doc)
 	}
 	if doc.LastModifiedAt != "" {
@@ -468,8 +468,8 @@ func TestGitHubChangedFileAtANewCommitFetchesOnlyThatBlob(t *testing.T) {
 	if countResults(t, dbPath, "apricot") != 1 || countResults(t, dbPath, "alpha") != 0 || countResults(t, dbPath, "bravo") != 1 {
 		t.Fatal("the changed file must refresh and the unchanged one stay")
 	}
-	if doc := documentRow(t, dbPath, "gh/a.md"); doc.BlobSHA != api.blobOf("c2", "a.md") {
-		t.Fatalf("blob sha = %q, want the commit's blob %q", doc.BlobSHA, api.blobOf("c2", "a.md"))
+	if doc := documentRow(t, dbPath, "gh/a.md"); doc.Revision != api.blobOf("c2", "a.md") {
+		t.Fatalf("blob sha = %q, want the commit's blob %q", doc.Revision, api.blobOf("c2", "a.md"))
 	}
 	if state := sourceStateOf(t, dbPath, "gh"); state.CommitSHA != "c2" || state.HasFailures {
 		t.Fatalf("state = %+v, want the new commit recorded", state)
@@ -733,10 +733,10 @@ func TestGitHubTwoBranchesSharePathsWithIndependentCheckpoints(t *testing.T) {
 	if resp.PageCount != 2 || resp.Sources[0].PageCount != 1 || resp.Sources[1].PageCount != 1 {
 		t.Fatalf("result = %+v, want one document per branch", resp)
 	}
-	if documentRow(t, dbPath, "gh-main/docs/a.md").BlobSHA != api.blobOf("c1", "docs/a.md") {
+	if documentRow(t, dbPath, "gh-main/docs/a.md").Revision != api.blobOf("c1", "docs/a.md") {
 		t.Fatal("the main branch must index the commit it points at")
 	}
-	if documentRow(t, dbPath, "gh-dev/docs/a.md").BlobSHA != api.blobOf("d1", "docs/a.md") {
+	if documentRow(t, dbPath, "gh-dev/docs/a.md").Revision != api.blobOf("d1", "docs/a.md") {
 		t.Fatal("the dev branch must index the commit it points at")
 	}
 	if countResults(t, dbPath, "alpha") != 1 || countResults(t, dbPath, "apricot") != 1 {

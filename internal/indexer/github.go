@@ -135,8 +135,8 @@ func loadGitHub(ctx context.Context, source Source, chunkSize int, overlap int, 
 		// The same path at the same blob id, complete in the index: nothing to read.
 		if load.Current != nil && load.Current(docID, item.BlobSHA) {
 			docs = append(docs, DocumentInput{
-				ID: docID, PageID: item.Key, SourceID: source.ID, SourceType: source.Type,
-				LocalPath: item.Key, BlobSHA: item.BlobSHA, Unchanged: true,
+				ID: docID, ExternalID: item.Key, SourceID: source.ID, SourceType: source.Type,
+				LocalPath: item.Key, Revision: item.BlobSHA, Unchanged: true,
 			})
 			continue
 		}

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,41 +22,51 @@ const (
 	DefaultChunkOverlap = 200
 )
 
+// Crawl attribute names the Confluence connectors report. Connector attributes with no
+// dedicated column live under Metadata.Attributes at these keys; internal/db uses the same
+// names for its filters, priors and coverage. Presence is significant: an absent depth is
+// not the same as a reported zero.
+const (
+	AttrDepth     = "depth"
+	AttrIsSeed    = "isSeed"
+	AttrLinksIn   = "linksIn"
+	AttrLinksOut  = "linksOut"
+	AttrCrawledAt = "crawledAt"
+)
+
 // Metadata is the crawler metadata stored with a document. Counts are derived from
 // the link and attachment lists the crawler writes; a zero value means the field was
-// not reported, which is why filters built on it are opt-in.
+// not reported, which is why filters built on it are opt-in. Attributes carries the
+// connector-owned values that have no dedicated column, serialized as a JSON object.
 type Metadata struct {
 	Host           string
-	CanonicalURL   string
-	Version        int
-	Depth          int
 	ParentID       string
 	CreatedAt      string
-	CrawledAt      string
 	CreatedByName  string
 	ModifiedByName string
-	IsSeed         bool
-	LinkIn         int
-	LinkOut        int
 	Attachments    int
 	Comments       int
+	Attributes     map[string]any
 }
 
 type DocumentInput struct {
 	// ID is the page key prefixed with the source id, so it is unique across sources.
 	ID string
-	// PageID is the key the source itself uses for the page.
-	PageID      string
-	SourceID    string
-	SourceType  string
-	Title       string
-	LocalPath   string
-	SpaceKey    string
-	SourceURL   string
-	ModifiedAt  string
-	ContentHash string
-	// BlobSHA is the blob id a repository source read the file at, empty for a local file.
-	BlobSHA  string
+	// ExternalID is the key the source itself uses for the page.
+	ExternalID   string
+	SourceID     string
+	SourceType   string
+	Title        string
+	LocalPath    string
+	ContainerKey string
+	SourceURL    string
+	CanonicalURL string
+	ModifiedAt   string
+	ContentHash  string
+	// Revision is the source-native revision the document was indexed at: a repository
+	// blob id, a page version or a modification time. It is empty when the source
+	// reported none.
+	Revision string
 	Metadata Metadata
 	Chunks   []ChunkInput
 	// Content is the document text before chunking, and Sections its parts in order;
@@ -71,20 +82,85 @@ type DocumentInput struct {
 	Unchanged bool
 }
 
+// fingerprintMetadata is the stable encoding MetadataFingerprint hashes. The struct fixes
+// the field order and encoding/json sorts map keys, so the same input always hashes the
+// same and the insertion order of an attribute map cannot matter.
+type fingerprintMetadata struct {
+	Title        string         `json:"title"`
+	ContainerKey string         `json:"containerKey"`
+	CanonicalURL string         `json:"canonicalUrl"`
+	SourceURL    string         `json:"sourceUrl"`
+	ModifiedAt   string         `json:"modifiedAt"`
+	Host         string         `json:"host"`
+	CreatedAt    string         `json:"createdAt"`
+	ParentID     string         `json:"parentId"`
+	CreatedBy    string         `json:"createdBy"`
+	ModifiedBy   string         `json:"modifiedBy"`
+	Attachments  int            `json:"attachments"`
+	Comments     int            `json:"comments"`
+	Attributes   map[string]any `json:"attributes"`
+}
+
 // MetadataFingerprint identifies every stored metadata value, including the ones
-// that also feed the search index (title, space, URL, dates), so an index run can
-// tell "nothing changed" from "metadata changed" from "content changed".
+// that also feed the search index (title, container, URLs, dates) and the connector
+// attributes, so an index run can tell "nothing changed" from "metadata changed" from
+// "content changed". An attribute map that cannot be serialized is an error rather than
+// a hash.
 //
 // A direct Confluence crawl sets a fresh crawl time on every page each sync. That time is
 // still stored, but it cannot make an unchanged page look changed, so it stays out of the
-// fingerprint for that source type.
-func (d DocumentInput) MetadataFingerprint() string {
-	metadata := d.Metadata
+// fingerprint for that source type; the stored map is not mutated.
+func (d DocumentInput) MetadataFingerprint() (string, error) {
+	attributes := d.Metadata.Attributes
 	if d.SourceType == TypeConfluence {
-		metadata.CrawledAt = ""
+		attributes = withoutAttribute(attributes, AttrCrawledAt)
 	}
 
-	return ContentHash(fmt.Sprintf("%q|%q|%q|%q|%+v", d.Title, d.SpaceKey, d.SourceURL, d.ModifiedAt, metadata))
+	encoded, err := json.Marshal(fingerprintMetadata{
+		Title:        d.Title,
+		ContainerKey: d.ContainerKey,
+		CanonicalURL: d.CanonicalURL,
+		SourceURL:    d.SourceURL,
+		ModifiedAt:   d.ModifiedAt,
+		Host:         d.Metadata.Host,
+		CreatedAt:    d.Metadata.CreatedAt,
+		ParentID:     d.Metadata.ParentID,
+		CreatedBy:    d.Metadata.CreatedByName,
+		ModifiedBy:   d.Metadata.ModifiedByName,
+		Attachments:  d.Metadata.Attachments,
+		Comments:     d.Metadata.Comments,
+		Attributes:   normalizeAttributes(attributes),
+	})
+	if err != nil {
+		return "", fmt.Errorf("fingerprint metadata for %s: %w", d.ID, err)
+	}
+
+	return ContentHash(string(encoded)), nil
+}
+
+// withoutAttribute returns a copy of attributes without one key, so a value that must
+// stay out of the fingerprint is only dropped from the hash input.
+func withoutAttribute(attributes map[string]any, key string) map[string]any {
+	if len(attributes) == 0 {
+		return nil
+	}
+	copied := make(map[string]any, len(attributes))
+	for name, value := range attributes {
+		if name != key {
+			copied[name] = value
+		}
+	}
+
+	return normalizeAttributes(copied)
+}
+
+// normalizeAttributes maps nil and an empty map to the same empty representation.
+func normalizeAttributes(attributes map[string]any) map[string]any {
+	if len(attributes) == 0 {
+		return nil
+	}
+
+	return attributes
 }
 
 // CrawlInfo describes the crawl a folder came from, as recorded by the crawler.
@@ -264,9 +340,16 @@ func loadCorpus(source Source, chunkSize int, overlap int) (Corpus, error) {
 	}
 	defer func() { _ = root.Close() }()
 
-	seeds := make(map[string]bool, len(meta.SeedPageIDs))
-	for _, id := range meta.SeedPageIDs {
-		seeds[strings.TrimSpace(id)] = true
+	// seed_page_ids is authoritative when the manifest wrote the list, even an empty
+	// one; a manifest without the list leaves seed membership to the front matter. The
+	// two cases are kept apart by passing a nil map here, so a page can report seed
+	// membership, report it as false, or report nothing at all.
+	var seeds map[string]bool
+	if meta.SeedPageIDs != nil {
+		seeds = make(map[string]bool, len(meta.SeedPageIDs))
+		for _, id := range meta.SeedPageIDs {
+			seeds[strings.TrimSpace(id)] = true
+		}
 	}
 
 	pageIDs := make([]string, 0, len(meta.Pages))
@@ -310,21 +393,25 @@ func loadCorpus(source Source, chunkSize int, overlap int) (Corpus, error) {
 
 		chunks := chunkInputs(docID, drafts)
 
+		front := parseFrontMatter(raw)
+		modifiedAt := strings.TrimSpace(page.LastModifiedAt)
 		docs = append(docs, DocumentInput{
-			ID:          docID,
-			PageID:      pageID,
-			SourceID:    source.ID,
-			SourceType:  source.Type,
-			Title:       strings.TrimSpace(page.Title),
-			LocalPath:   filepath.ToSlash(localPath),
-			SpaceKey:    strings.TrimSpace(page.SpaceKey),
-			SourceURL:   strings.TrimSpace(page.SourceURL),
-			ModifiedAt:  strings.TrimSpace(page.LastModifiedAt),
-			ContentHash: ContentHash(clean),
-			Metadata:    mergePageMetadata(pageID, page, parseFrontMatter(raw), seeds),
-			Chunks:      chunks,
-			Content:     clean,
-			Sections:    sectionInputs(sections),
+			ID:           docID,
+			ExternalID:   pageID,
+			SourceID:     source.ID,
+			SourceType:   source.Type,
+			Title:        strings.TrimSpace(page.Title),
+			LocalPath:    filepath.ToSlash(localPath),
+			ContainerKey: strings.TrimSpace(page.SpaceKey),
+			SourceURL:    strings.TrimSpace(page.SourceURL),
+			CanonicalURL: firstNonEmptyString(page.CanonicalURL, front.CanonicalURL),
+			ModifiedAt:   modifiedAt,
+			ContentHash:  ContentHash(clean),
+			Revision:     pageVersionRevision(page.Version, modifiedAt),
+			Metadata:     mergePageMetadata(pageID, page, front, seeds),
+			Chunks:       chunks,
+			Content:      clean,
+			Sections:     sectionInputs(sections),
 		})
 	}
 
@@ -362,7 +449,9 @@ func isolatedPageFailure(err error) bool {
 // mergePageMetadata combines what metadata.json says about a page with what its front
 // matter says. The JSON wins where both carry a value, because it is the crawler's
 // own record, while front matter fills the gaps it leaves (is_seed, authors,
-// attachments, comment count, created_at) for whatever a page happens to have.
+// attachments, comment count, created_at) for whatever a page happens to have. The
+// crawl-only values (depth, seed membership, link counts, crawl time) move into
+// Attributes, keeping presence: a value the export did not report stays absent.
 func mergePageMetadata(pageID string, page pageRecord, front frontMatter, seeds map[string]bool) Metadata {
 	attachments := len(page.Attachments)
 	if attachments == 0 {
@@ -374,29 +463,67 @@ func mergePageMetadata(pageID string, page pageRecord, front frontMatter, seeds 
 		comments = front.CommentCount
 	}
 
-	// seed_page_ids is authoritative when the crawler wrote it; a crawler that does
-	// not write it still marks seeds in the front matter.
-	isSeed := seeds[pageID]
-	if len(seeds) == 0 && front.IsSeed != nil {
-		isSeed = *front.IsSeed
-	}
-
 	return Metadata{
 		Host:           strings.TrimSpace(page.Host),
-		CanonicalURL:   firstNonEmptyString(page.CanonicalURL, front.CanonicalURL),
-		Version:        page.Version,
-		Depth:          page.Depth,
 		ParentID:       firstNonEmptyString(page.ConfluenceParentID.String(), front.ConfluenceParentID),
 		CreatedAt:      firstNonEmptyString(page.CreatedAt, front.CreatedAt),
-		CrawledAt:      firstNonEmptyString(page.CrawledAt, front.CrawledAt),
 		CreatedByName:  firstNonEmptyString(page.CreatedByName, front.CreatedBy),
 		ModifiedByName: firstNonEmptyString(page.LastModifiedByName, front.LastModifiedBy),
-		IsSeed:         isSeed,
-		LinkIn:         len(page.IncomingLinks),
-		LinkOut:        len(page.OutgoingLinks),
 		Attachments:    attachments,
 		Comments:       comments,
+		Attributes:     exportAttributes(pageID, page, front, seeds),
 	}
+}
+
+// exportAttributes builds the crawl attributes a manifest reports. A value the manifest
+// omits stays absent, while a reported zero, an explicitly empty link list or a reported
+// false seed membership is stored as the value it reported.
+func exportAttributes(pageID string, page pageRecord, front frontMatter, seeds map[string]bool) map[string]any {
+	attributes := make(map[string]any, 5)
+
+	if page.Depth != nil {
+		attributes[AttrDepth] = *page.Depth
+	}
+	if isSeed, reported := exportIsSeed(pageID, front, seeds); reported {
+		attributes[AttrIsSeed] = isSeed
+	}
+	if page.IncomingLinks != nil {
+		attributes[AttrLinksIn] = len(page.IncomingLinks)
+	}
+	if page.OutgoingLinks != nil {
+		attributes[AttrLinksOut] = len(page.OutgoingLinks)
+	}
+	if crawledAt := firstNonEmptyString(page.CrawledAt, front.CrawledAt); crawledAt != "" {
+		attributes[AttrCrawledAt] = crawledAt
+	}
+
+	return normalizeAttributes(attributes)
+}
+
+// exportIsSeed reports the page's seed membership and whether the export reported it.
+// seed_page_ids is authoritative when the manifest wrote it (an empty list still says
+// every page is not a seed); a manifest that does not write it leaves the front matter to
+// say. Neither present means the attribute is absent.
+func exportIsSeed(pageID string, front frontMatter, seeds map[string]bool) (bool, bool) {
+	if seeds != nil {
+		return seeds[pageID], true
+	}
+	if front.IsSeed != nil {
+		return *front.IsSeed, true
+	}
+
+	return false, false
+}
+
+// pageVersionRevision is the revision of a page whose source reports a version number: the
+// version as text while it is positive, otherwise the modification time, which is the
+// order the index has always used.
+func pageVersionRevision(version int, modifiedAt string) string {
+	if version > 0 {
+		return strconv.Itoa(version)
+	}
+
+	return strings.TrimSpace(modifiedAt)
 }
 
 // firstNonEmptyString returns the first value that carries something other than

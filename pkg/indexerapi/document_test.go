@@ -24,9 +24,10 @@ func seedDocumentIndex(t *testing.T) string {
 	}
 
 	doc := db.DocumentRecord{
-		ID: "docs/1", PageID: "1", Title: "Café", SourceID: "docs", SourceType: "confluence", LocalPath: "1.md",
-		SpaceKey: "ENG", Version: 4, ParentID: "0", ContentHash: "h",
-		Content: "intro\n\n# Größe\n\nnaïve",
+		ID: "docs/1", ExternalID: "1", Title: "Café", SourceID: "docs", SourceType: "confluence", LocalPath: "1.md",
+		ContainerKey: "ENG", Revision: "4", ParentID: "0", ContentHash: "h",
+		Attributes: map[string]any{db.AttrDepth: 1, "status": "Done"},
+		Content:    "intro\n\n# Größe\n\nnaïve",
 		Sections: []db.SectionRecord{
 			{Index: 0, Text: "intro"},
 			{Index: 1, Breadcrumb: "Größe", Text: "# Größe\n\nnaïve"},
@@ -49,11 +50,14 @@ func TestGetDocumentReturnsContentSectionsAndMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get document: %v", err)
 	}
-	if doc.ID != "docs/1" || doc.Title != "Café" || doc.Metadata.Version != 4 || doc.Metadata.ParentID != "0" {
+	if doc.ID != "docs/1" || doc.Title != "Café" || doc.ExternalID != "1" || doc.ContainerKey != "ENG" || doc.Metadata.ParentID != "0" {
 		t.Fatalf("document info = %+v", doc.DocumentInfo)
 	}
+	if doc.Metadata.Attributes["status"] != "Done" {
+		t.Fatalf("attributes = %v, want the stored connector attributes", doc.Metadata.Attributes)
+	}
 	if doc.Revision != "4" {
-		t.Fatalf("revision = %q, want the page version 4", doc.Revision)
+		t.Fatalf("revision = %q, want the stored revision", doc.Revision)
 	}
 	if doc.Chars != 21 {
 		t.Fatalf("chars = %d, want 21 code points", doc.Chars)

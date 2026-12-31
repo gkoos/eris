@@ -108,7 +108,7 @@ type queryPayload struct {
 	} `json:"results"`
 	Request struct {
 		Filters struct {
-			Spaces         []string `json:"Spaces"`
+			Containers     []string `json:"containers"`
 			Host           string   `json:"Host"`
 			Author         string   `json:"Author"`
 			CreatedBy      string   `json:"CreatedBy"`
@@ -183,8 +183,8 @@ func TestQueryMetadataFiltersNarrowResults(t *testing.T) {
 		want int
 	}{
 		"no filters":               {nil, 3},
-		"space":                    {[]string{"--space", "ENG"}, 1},
-		"repeated space":           {[]string{"--space", "OPS", "--space", "ENG"}, 3},
+		"space":                    {[]string{"--container", "ENG"}, 1},
+		"repeated space":           {[]string{"--container", "OPS", "--container", "ENG"}, 3},
 		"host":                     {[]string{"--host", "b.test"}, 1},
 		"author either role":       {[]string{"--author", "grace hopper"}, 2},
 		"created by":               {[]string{"--created-by", "ada lovelace"}, 2},
@@ -194,7 +194,7 @@ func TestQueryMetadataFiltersNarrowResults(t *testing.T) {
 		"seed only":                {[]string{"--seed-only"}, 1},
 		"has attachments":          {[]string{"--has-attachments"}, 2},
 		"updated since a wide age": {[]string{"--updated-since", "3650d"}, 3},
-		"page id":                  {[]string{"--page-id", "2"}, 1},
+		"page id":                  {[]string{"--external-id", "2"}, 1},
 	}
 
 	for name, tc := range cases {
@@ -238,7 +238,7 @@ func TestQueryEchoesActiveMetadataFilters(t *testing.T) {
 
 	payload := decodeQueryPayload(t, captureStdout(t, func() {
 		args := []string{"query", "--db", dbPath, "--q", "shared", "--mode", "lexical", "--json",
-			"--space", "OPS", "--host", "a.test", "--author", "Ada Lovelace",
+			"--container", "OPS", "--host", "a.test", "--author", "Ada Lovelace",
 			"--depth-min", "1", "--depth-max", "3", "--seed-only", "--has-attachments", "--updated-since", "30d"}
 		if exit := app.Run(args); exit != exitCodeOK {
 			t.Fatalf("query exit code: %d", exit)
@@ -246,8 +246,8 @@ func TestQueryEchoesActiveMetadataFilters(t *testing.T) {
 	}))
 
 	filters := payload.Request.Filters
-	if len(filters.Spaces) != 1 || filters.Spaces[0] != "OPS" || filters.Host != "a.test" {
-		t.Fatalf("filters = %+v, want the space and host echoed", filters)
+	if len(filters.Containers) != 1 || filters.Containers[0] != "OPS" || filters.Host != "a.test" {
+		t.Fatalf("filters = %+v, want the container and host echoed", filters)
 	}
 	if filters.Author != "Ada Lovelace" || !filters.SeedOnly || !filters.HasAttachments {
 		t.Fatalf("filters = %+v, want the author and the boolean filters echoed", filters)

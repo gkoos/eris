@@ -90,7 +90,8 @@ embedding:
   document_prefix: ""
   query_prefix: ""
 
-  # Document context header: any of title, space, section. Empty (the default) embeds
+  # Document context header: any of title, space, section. The space line carries the
+# document's container (its Confluence space key). Empty (the default) embeds
   # the chunk text as stored; a selection changes the embedding identity, so index and
   # query must use the same value and switching it re-embeds the corpus.
   context: ""
@@ -109,7 +110,7 @@ query:
   # mean "use the built-in default".
   #
   # The values below are the built-in defaults, so a copied file changes nothing.
-  # Filters (--author, --space, --depth-min, ...) stay on the command line: they
+  # Filters (--author, --container, --attributes, --depth-min, ...) stay on the command line: they
   # describe one question rather than one corpus.
 
   # Retrieval mode and fusion strategy.

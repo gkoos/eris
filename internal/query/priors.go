@@ -116,6 +116,8 @@ func (c PriorConfig) Resolved() PriorConfig {
 
 // Values returns the normalised value of every enabled prior for one candidate.
 // A value of zero means "no signal": the field is missing, or it points the other way.
+// Authority, seed and depth read the crawl attributes of a crawl document, so a source
+// type that does not define them answers zero.
 func (c PriorConfig) Values(candidate db.Candidate) map[string]float64 {
 	values := make(map[string]float64, len(c.Priors))
 	for _, prior := range c.Priors {
@@ -130,19 +132,22 @@ func (c PriorConfig) value(prior Prior, candidate db.Candidate) float64 {
 	case PriorRecency:
 		return recencyValue(candidate.LastModifiedAt, c.Now, c.RecencyHalfLife)
 	case PriorAuthority:
-		return math.Min(1, math.Log1p(float64(candidate.LinkIn))/math.Log1p(authorityLinkCap))
+		return math.Min(1, math.Log1p(float64(candidate.CrawlLinksIn()))/math.Log1p(authorityLinkCap))
 	case PriorSeed:
-		if candidate.IsSeed {
+		if candidate.CrawlIsSeed() {
 			return 1
 		}
 
 		return 0
 	case PriorDepth:
-		if candidate.Depth < 0 {
+		// A document that reports no crawl depth carries no depth signal: an absent depth
+		// used to read as zero and gave every non-crawl document the largest boost.
+		depth, reported := candidate.CrawlDepth()
+		if !reported || depth < 0 {
 			return 0
 		}
 
-		return 1 / (1 + float64(candidate.Depth))
+		return 1 / (1 + float64(depth))
 	case PriorRichness:
 		rich := candidate.Attachments + candidate.Comments
 		if rich <= 0 {

@@ -311,7 +311,7 @@ func TestOfflineLegacyIndexIsRefusedByEveryTool(t *testing.T) {
 			}
 
 			session := startSession(t, dbPath)
-			for i, tool := range []string{"eris.list_spaces", "eris.stats"} {
+			for i, tool := range []string{"eris.list_containers", "eris.stats"} {
 				text, isError := toolResult(t, session.call(10+i, tool, map[string]any{}))
 				if !isError || !strings.Contains(text, "--rebuild") {
 					t.Fatalf("%s on a legacy index = %q (error=%v), want rebuild guidance", tool, text, isError)
@@ -328,12 +328,12 @@ func TestOfflineGenericToolNamesAnswerLikeThePrefixedNames(t *testing.T) {
 
 	sendMCP(t, session.stdin, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}})
 	toolsMsg := readMCP(t, session.reader, 15*time.Second)
-	for _, suffix := range []string{"search", "list_spaces", "list_sources", "stats", "facets"} {
+	for _, suffix := range []string{"search", "list_containers", "list_sources", "stats", "facets"} {
 		assertHasTool(t, toolsMsg, suffix)
 		assertHasTool(t, toolsMsg, "eris."+suffix)
 	}
 
-	for i, suffix := range []string{"search", "list_spaces", "list_sources", "stats", "facets"} {
+	for i, suffix := range []string{"search", "list_containers", "list_sources", "stats", "facets"} {
 		args := map[string]any{}
 		if suffix == "search" || suffix == "facets" {
 			args = map[string]any{"query": "apple", "mode": "lexical"}
@@ -368,27 +368,27 @@ func TestOfflineIndexServesSearchAndSpaces(t *testing.T) {
 	toolsMsg := readMCP(t, session.reader, 15*time.Second)
 	assertResponseID(t, toolsMsg, 2)
 	assertHasTool(t, toolsMsg, "eris.search")
-	assertHasTool(t, toolsMsg, "eris.list_spaces")
+	assertHasTool(t, toolsMsg, "eris.list_containers")
 	assertHasTool(t, toolsMsg, "eris.stats")
 	assertHasTool(t, toolsMsg, "eris.facets")
 
-	spacesPayload := toolPayload(t, session.call(3, "eris.list_spaces", map[string]any{}))
+	spacesPayload := toolPayload(t, session.call(3, "eris.list_containers", map[string]any{}))
 	if got := spacesPayload["schemaVersion"]; got != schemaVersion {
 		t.Fatalf("schemaVersion = %v, want %q", got, schemaVersion)
 	}
 	if got := spacesPayload["count"]; got != float64(2) {
 		t.Fatalf("count = %v, want 2", got)
 	}
-	spaces, ok := spacesPayload["spaces"].([]any)
+	spaces, ok := spacesPayload["containers"].([]any)
 	if !ok {
-		t.Fatalf("spaces must be an array: %v", spacesPayload["spaces"])
+		t.Fatalf("spaces must be an array: %v", spacesPayload["containers"])
 	}
 	if len(spaces) != 2 || spaces[0] != "ENG" || spaces[1] != "OPS" {
 		t.Fatalf("spaces = %v, want [ENG OPS]", spaces)
 	}
 
 	scoped := toolPayload(t, session.call(4, "eris.search", map[string]any{
-		"query": "apple", "mode": "hybrid", "spaces": []string{"ENG"}, "topK": 5,
+		"query": "apple", "mode": "hybrid", "containers": []string{"ENG"}, "topK": 5,
 	}))
 	if titles := resultTitles(t, scoped); len(titles) != 1 || titles[0] != "Apple Runbook" {
 		t.Fatalf("ENG search returned %v, want [Apple Runbook]", titles)
@@ -397,14 +397,14 @@ func TestOfflineIndexServesSearchAndSpaces(t *testing.T) {
 	// The same query in the other space returns that space's page: the ops page
 	// mentions the word too, so the filter (not the text) decides the result.
 	scopedOps := toolPayload(t, session.call(5, "eris.search", map[string]any{
-		"query": "apple", "mode": "hybrid", "spaces": []string{"OPS"},
+		"query": "apple", "mode": "hybrid", "containers": []string{"OPS"},
 	}))
 	if titles := resultTitles(t, scopedOps); len(titles) != 1 || titles[0] != "On-call Handbook" {
 		t.Fatalf("OPS search returned %v, want [On-call Handbook]", titles)
 	}
 
 	unknown := toolPayload(t, session.call(6, "eris.search", map[string]any{
-		"query": "apple", "mode": "hybrid", "spaces": []string{"NONE"},
+		"query": "apple", "mode": "hybrid", "containers": []string{"NONE"},
 	}))
 	if unknown["results"] == nil {
 		t.Fatal("an empty result set must be an empty array, not null")
@@ -500,15 +500,15 @@ func TestOfflineIndexShapesResults(t *testing.T) {
 
 	// Facets count the matching documents, not the returned rows: topK is 1 here.
 	faceted := toolPayload(t, session.call(6, "eris.search", map[string]any{
-		"query": "apple", "mode": "hybrid", "facets": []string{"space", "author"}, "topK": 1,
+		"query": "apple", "mode": "hybrid", "facets": []string{"container", "author"}, "topK": 1,
 	}))
 	facets, ok := faceted["facets"].(map[string]any)
 	if !ok {
 		t.Fatalf("facets missing from the payload: %v", faceted)
 	}
-	spaces, ok := facets["space"].(map[string]any)
+	spaces, ok := facets["container"].(map[string]any)
 	if !ok || spaces["ENG"] != float64(1) || spaces["OPS"] != float64(1) {
-		t.Fatalf("space facets = %v, want one page per space", facets["space"])
+		t.Fatalf("space facets = %v, want one page per space", facets["container"])
 	}
 	authors, ok := facets["author"].(map[string]any)
 	if !ok || authors["Ada Lovelace"] != float64(2) || authors["Grace Hopper"] != float64(1) {
@@ -568,24 +568,25 @@ func TestOfflineFilesOnlyIndexHasNoSpaces(t *testing.T) {
 
 	session := startSession(t, dbPath)
 
-	spaces := toolPayload(t, session.call(2, "eris.list_spaces", map[string]any{}))
+	spaces := toolPayload(t, session.call(2, "eris.list_containers", map[string]any{}))
 	if spaces["count"] != float64(0) {
 		t.Fatalf("count = %v, want 0", spaces["count"])
 	}
-	if list, ok := spaces["spaces"].([]any); !ok || len(list) != 0 {
-		t.Fatalf("spaces = %v, want an empty array rather than null", spaces["spaces"])
+	if list, ok := spaces["containers"].([]any); !ok || len(list) != 0 {
+		t.Fatalf("spaces = %v, want an empty array rather than null", spaces["containers"])
 	}
 
 	search := toolPayload(t, session.call(3, "eris.search", map[string]any{
-		"query": "apple", "mode": "lexical", "facets": []string{"space", "author", "source"},
+		"query": "apple", "mode": "lexical", "facets": []string{"container", "author", "source"},
 	}))
 	results, _ := search["results"].([]any)
 	if len(results) != 1 {
 		t.Fatalf("results = %v, want the notes file", results)
 	}
 	first, _ := results[0].(map[string]any)
-	if first["spaceKey"] != "" || first["sourceType"] != "folder" {
-		t.Fatalf("result = %v, want an empty spaceKey and sourceType folder", first)
+	// A document with no container omits containerKey rather than reporting an empty one.
+	if _, present := first["containerKey"]; present || first["sourceType"] != "folder" {
+		t.Fatalf("result = %v, want no containerKey and sourceType folder", first)
 	}
 }
 
@@ -687,9 +688,9 @@ func TestOfflineIndexReportsStatsAndFacets(t *testing.T) {
 	if !ok {
 		t.Fatalf("facets missing: %v", facets)
 	}
-	spaces, ok := buckets["space"].(map[string]any)
+	spaces, ok := buckets["container"].(map[string]any)
 	if !ok || spaces["ENG"] != float64(1) || spaces["OPS"] != float64(1) {
-		t.Fatalf("space facets = %v, want one page per space", buckets["space"])
+		t.Fatalf("space facets = %v, want one page per space", buckets["container"])
 	}
 	authors, ok := buckets["author"].(map[string]any)
 	if !ok || authors["Ada Lovelace"] != float64(2) || authors["Grace Hopper"] != float64(1) {
@@ -706,8 +707,8 @@ func TestOfflineIndexReportsStatsAndFacets(t *testing.T) {
 	if !ok {
 		t.Fatalf("multi-chunk facets missing: %v", multi)
 	}
-	multiSpaces, ok := multiBuckets["space"].(map[string]any)
-	if !ok || multiSpaces["ENG"] != float64(1) {
-		t.Fatalf("multi-chunk space facets = %v, want one page", multiBuckets["space"])
+	multiContainers, ok := multiBuckets["container"].(map[string]any)
+	if !ok || multiContainers["ENG"] != float64(1) {
+		t.Fatalf("multi-chunk container facets = %v, want one page", multiBuckets["container"])
 	}
 }

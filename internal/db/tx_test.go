@@ -52,7 +52,7 @@ func TestHelpersJoinTheCallersTransaction(t *testing.T) {
 	}
 
 	doc := DocumentRecord{
-		ID: "a/1", PageID: "1", SourceID: "a", Title: "Page", LocalPath: "a.md", ContentHash: "h1",
+		ID: "a/1", ExternalID: "1", SourceID: "a", Title: "Page", LocalPath: "a.md", ContentHash: "h1",
 		Sections: []SectionRecord{{Text: "banana text"}},
 	}
 	chunks := []ChunkRecord{{ID: "a/1:000000", ChunkIndex: 0, Text: "banana text", ChunkHash: "c1"}}
@@ -131,7 +131,7 @@ func TestReadSnapshotIgnoresAPublishLandingMidway(t *testing.T) {
 			t.Fatalf("documents before publish = %d, want 0", got)
 		}
 
-		doc := DocumentRecord{ID: "a/1", PageID: "1", SourceID: "a", Title: "Page", LocalPath: "a.md", ContentHash: "h1", Sections: []SectionRecord{{Text: "banana"}}}
+		doc := DocumentRecord{ID: "a/1", ExternalID: "1", SourceID: "a", Title: "Page", LocalPath: "a.md", ContentHash: "h1", Sections: []SectionRecord{{Text: "banana"}}}
 		chunks := []ChunkRecord{{ID: "a/1:000000", ChunkIndex: 0, Text: "banana", ChunkHash: "c1"}}
 		if _, _, err := UpsertDocumentWithChunks(ctx, database, doc, chunks, ""); err != nil {
 			t.Fatalf("publish while a reader holds a snapshot: %v", err)
@@ -150,7 +150,7 @@ func TestReadSnapshotIgnoresAPublishLandingMidway(t *testing.T) {
 	}
 }
 
-func TestApplyDocumentPlanStoresATrimmedPageID(t *testing.T) {
+func TestApplyDocumentPlanStoresATrimmedExternalID(t *testing.T) {
 	ctx := context.Background()
 	database, err := Open(filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {
@@ -161,18 +161,18 @@ func TestApplyDocumentPlanStoresATrimmedPageID(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 
-	doc := DocumentRecord{ID: "a/1", PageID: " 1 ", SourceID: "a", Title: "Page", LocalPath: "a.md", ContentHash: "h1", Sections: []SectionRecord{{Text: "banana"}}}
+	doc := DocumentRecord{ID: "a/1", ExternalID: " 1 ", SourceID: "a", Title: "Page", LocalPath: "a.md", ContentHash: "h1", Sections: []SectionRecord{{Text: "banana"}}}
 	chunks := []ChunkRecord{{ID: "a/1:000000", ChunkIndex: 0, Text: "banana", ChunkHash: "c1"}}
 	if _, _, err := UpsertDocumentWithChunks(ctx, database, doc, chunks, ""); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 
 	var stored string
-	if err := database.QueryRowContext(ctx, `SELECT page_id FROM documents WHERE id = 'a/1'`).Scan(&stored); err != nil {
-		t.Fatalf("read page id: %v", err)
+	if err := database.QueryRowContext(ctx, `SELECT external_id FROM documents WHERE id = 'a/1'`).Scan(&stored); err != nil {
+		t.Fatalf("read external id: %v", err)
 	}
 	if stored != "1" {
-		t.Fatalf("stored page id = %q, want %q", stored, "1")
+		t.Fatalf("stored external id = %q, want %q", stored, "1")
 	}
 }
 

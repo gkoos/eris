@@ -104,7 +104,7 @@ func TestLoadFilesReadsRegisteredDocumentTypes(t *testing.T) {
 	}
 
 	doc := documentByPath(t, corpus, "sub/report.stub")
-	if doc.ID != "docs/sub/report.stub" || doc.PageID != "sub/report.stub" || doc.SourceID != "docs" || doc.SourceType != TypeFolder {
+	if doc.ID != "docs/sub/report.stub" || doc.ExternalID != "sub/report.stub" || doc.SourceID != "docs" || doc.SourceType != TypeFolder {
 		t.Fatalf("identity = %+v, want the id to follow the path like any files document", doc)
 	}
 	if doc.Title != "report" || doc.ModifiedAt == "" || doc.Unchanged {

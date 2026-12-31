@@ -11,7 +11,7 @@ import (
 
 func documentWithSections(id, source string, texts ...string) (DocumentRecord, []ChunkRecord) {
 	doc := DocumentRecord{
-		ID: id, PageID: id, SourceID: source, SourceType: "confluence", Title: "Page " + id, LocalPath: id + ".md",
+		ID: id, ExternalID: id, SourceID: source, SourceType: "confluence", Title: "Page " + id, LocalPath: id + ".md",
 		LastModifiedAt: "2026-01-10T00:00:00Z", ContentHash: "h-" + strings.Join(texts, "|"), MetadataHash: "m1",
 		Content: strings.Join(texts, "\n\n"),
 	}
@@ -163,7 +163,7 @@ func TestMetadataOnlyUpdateLeavesContentSectionsChunksAndVectorsAlone(t *testing
 	// a metadata-only update must not write them.
 	moved := doc
 	moved.MetadataHash = "m2"
-	moved.Version = 9
+	moved.Revision = "9"
 	moved.Content = "must not be written"
 	moved.Sections = []SectionRecord{{Index: 0, Text: "must not be written"}}
 	status, written, err := UpsertDocumentWithChunks(ctx, database, moved, chunks, "identity")
@@ -175,8 +175,8 @@ func TestMetadataOnlyUpdateLeavesContentSectionsChunksAndVectorsAlone(t *testing
 	if err != nil {
 		t.Fatalf("get document: %v", err)
 	}
-	if got.Version != 9 {
-		t.Fatalf("version = %d, want the new metadata", got.Version)
+	if got.Revision != "9" {
+		t.Fatalf("revision = %q, want the new metadata", got.Revision)
 	}
 	if got.Content != "body text" || len(got.Sections) != 1 || got.Sections[0].Text != "body text" {
 		t.Fatalf("document = %+v, want the content and sections untouched", got)
@@ -280,7 +280,7 @@ func TestDocumentWithoutTextHasNoSections(t *testing.T) {
 	database := newTestDatabase(t)
 	ctx := context.Background()
 
-	doc := DocumentRecord{ID: "1", PageID: "1", Title: "Empty", LocalPath: "1.md", ContentHash: "h"}
+	doc := DocumentRecord{ID: "1", ExternalID: "1", Title: "Empty", LocalPath: "1.md", ContentHash: "h"}
 	if _, _, err := UpsertDocumentWithChunks(ctx, database, doc, nil, ""); err != nil {
 		t.Fatalf("insert: %v", err)
 	}

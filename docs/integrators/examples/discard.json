@@ -2,5 +2,5 @@
   "command": "rebuild-discard",
   "dbPath": "/work/shared.db",
   "discarded": true,
-  "schemaVersion": "1"
+  "schemaVersion": "2"
 }

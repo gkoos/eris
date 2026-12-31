@@ -260,7 +260,7 @@ func TestLoadDocumentsKeepsProseThatOnlyLooksLikeAHeading(t *testing.T) {
 	if chunk.Section != "" {
 		t.Fatalf("section = %q, want no breadcrumb from prose", chunk.Section)
 	}
-	if want := ChunkID(docs[0].PageID, 0); chunk.ID != want {
+	if want := ChunkID(docs[0].ExternalID, 0); chunk.ID != want {
 		t.Fatalf("chunk id = %q, want %q", chunk.ID, want)
 	}
 	for _, text := range []string{"#hashtag", "#TODO: x", "    # indented"} {

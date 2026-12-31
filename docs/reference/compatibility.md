@@ -19,11 +19,31 @@ The standard CLI builds include the [document readers](supported-formats.md), in
 | Identifier | Where to check | Compatibility decision |
 | --- | --- | --- |
 | Binary release | `eris --version`, release tag and [changelog](../../CHANGELOG.md) | Install matching CLI and server releases. A local build can report `dev`. |
-| SQLite schema | `PRAGMA user_version`, currently 4 | Readers and writers check the stored schema. A mismatched index is refused. |
-| CLI JSON | `schemaVersion` string plus `command` and payload shape | Index and staged fills use `"2"`. Other current JSON operations use `"1"`. Check [command contracts](../integrators/json-contracts.md). |
-| MCP payload | `schemaVersion` and `tool` inside result text | Current tools emit `"1"`. The MCP protocol version is negotiated separately. |
+| SQLite schema | `PRAGMA user_version`, currently 5 | Readers and writers check the stored schema. A mismatched index is refused. |
+| CLI JSON | `schemaVersion` string plus `command` and payload shape | Every current JSON payload (`query`, `document`, `stats`, `sources`/`source`, `index`) reports `"2"`. Check [command contracts](../integrators/json-contracts.md). |
+| MCP payload | `schemaVersion` and `tool` inside result text | Current tools emit `"2"`. The MCP protocol version is negotiated separately. |
 | Embedding identity | `eris stats --db PATH`, including model identity and dimensions | Vector and hybrid queries need matching settings. Lexical search can work without a provider. |
 | Go module | [go.mod](../../go.mod) and the version selected by your application | Build the [public API example](../integrators/go-api.md) with your pinned dependency before upgrading. |
+
+## Document metadata contract (schema 5)
+
+This release normalizes the document contract; there is no compatibility alias for the old shape.
+
+| Before | Now |
+| --- | --- |
+| `pageId` | `externalId` |
+| `spaceKey` | `containerKey` |
+| `metadata.version`, `metadata.depth`, `metadata.isSeed`, `metadata.linksIn`, `metadata.linksOut`, `metadata.crawledAt` | `revision` (top level) and `metadata.attributes` (`depth`, `isSeed`, `linksIn`, `linksOut`, `crawledAt`) |
+| `--page-id`, `--space`, `--spaces` | `--external-id`, `--container` (repeatable) |
+| facet `space`, MCP tool `list_spaces` | facet `container`, MCP tool `list_containers` with a `containers` payload key |
+| MCP `spaceKey`, `spaces`, `pageId` | `containerKey`, `containers`, `externalId` |
+
+Two behaviour changes come with it:
+
+- **`--depth-min`, `--depth-max` and `--seed-only` match only crawl documents that report the value.** A local file, a GitHub document or an export whose manifest omits depth no longer matches a depth bound; `--seed-only` needs a reported `isSeed: true`. Use `--attributes` to filter those documents by any stored attribute.
+- **An index written before schema 5 is refused and must be rebuilt once** from its original sources, with the existing `--rebuild` command or Sludge's *Rebuild index…* action. No data is migrated, and retained items cannot be carried over from an older database.
+
+The embedding context option is still called `space`; it now carries the document's `containerKey`, so an existing `--embedding-context title,space` selection keeps building the same header for the same documents.
 
 ## Choose an upgrade action
 

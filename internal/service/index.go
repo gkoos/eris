@@ -430,34 +430,33 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			emit(ProgressEvent{Event: "document", SourceID: doc.SourceID, DocumentID: doc.ID, Status: "skipped", Done: i + 1, Total: len(documents)})
 			continue
 		}
+		fingerprint, err := doc.MetadataFingerprint()
+		if err != nil {
+			return nil, fmt.Errorf("index persistence failed for page %s: %w", doc.ID, err)
+		}
 		docRecord := db.DocumentRecord{
 			ID:             doc.ID,
-			PageID:         doc.PageID,
+			ExternalID:     doc.ExternalID,
 			SourceID:       doc.SourceID,
 			SourceType:     doc.SourceType,
 			Partial:        doc.Partial,
 			Title:          doc.Title,
 			LocalPath:      doc.LocalPath,
-			SpaceKey:       doc.SpaceKey,
+			ContainerKey:   doc.ContainerKey,
 			SourceURL:      doc.SourceURL,
+			CanonicalURL:   doc.CanonicalURL,
 			LastModifiedAt: doc.ModifiedAt,
 			ContentHash:    doc.ContentHash,
-			MetadataHash:   doc.MetadataFingerprint(),
-			BlobSHA:        doc.BlobSHA,
+			MetadataHash:   fingerprint,
+			Revision:       doc.Revision,
 			Host:           doc.Metadata.Host,
-			CanonicalURL:   doc.Metadata.CanonicalURL,
-			Version:        doc.Metadata.Version,
-			Depth:          doc.Metadata.Depth,
 			ParentID:       doc.Metadata.ParentID,
 			CreatedAt:      doc.Metadata.CreatedAt,
-			CrawledAt:      doc.Metadata.CrawledAt,
 			CreatedByName:  doc.Metadata.CreatedByName,
 			ModifiedByName: doc.Metadata.ModifiedByName,
-			IsSeed:         doc.Metadata.IsSeed,
-			LinkIn:         doc.Metadata.LinkIn,
-			LinkOut:        doc.Metadata.LinkOut,
 			Attachments:    doc.Metadata.Attachments,
 			Comments:       doc.Metadata.Comments,
+			Attributes:     doc.Metadata.Attributes,
 			Content:        doc.Content,
 			Sections:       make([]db.SectionRecord, 0, len(doc.Sections)),
 		}
@@ -479,7 +478,7 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 			})
 			chunkTexts = append(chunkTexts, embedding.DocumentText(embOptions.Context, embedding.ContextFields{
 				Title:   doc.Title,
-				Space:   doc.SpaceKey,
+				Space:   doc.ContainerKey,
 				Section: ch.Section,
 			}, ch.Text))
 		}

@@ -95,7 +95,7 @@ A call reads one snapshot. A later call may observe a refresh. A section index b
 
 For an intentional empty prefix, pass `indexerapi.EmbeddingOptions{QueryPrefix: ""}` with `indexerapi.EmbeddingPresent{QueryPrefix: true}`. A zero-valued presence mask leaves lower-priority settings in effect. Reload settings when the file changes. Lexical queries can skip provider setup.
 
-Set filters on the returned request, for example `req.Filters.SpaceKey = "DOCS"`. Use `Mode`, `Fusion`, `Alpha`, `RRFK`, `CandidateK` and `TopK` for ranking. Use `Group`, `MaxPerPage`, `Offset`, `Limit`, `Expand` and `Facets` to shape the response. See [query behaviour](../users/querying.md).
+Set filters on the returned request, for example `req.Filters.ContainerKey = "DOCS"`. Use `Mode`, `Fusion`, `Alpha`, `RRFK`, `CandidateK` and `TopK` for ranking. Use `Group`, `MaxPerPage`, `Offset`, `Limit`, `Expand` and `Facets` to shape the response. See [query behaviour](../users/querying.md).
 
 ## Public reads
 

@@ -3,6 +3,7 @@ package indexer
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -69,24 +70,32 @@ func TestLoadCorpusReadsCrawlerMetadata(t *testing.T) {
 	if len(corpus.Documents) != 1 {
 		t.Fatalf("documents = %d, want 1", len(corpus.Documents))
 	}
-	got := corpus.Documents[0].Metadata
+	doc := corpus.Documents[0]
+	if doc.ExternalID != "org.test/1" || doc.ContainerKey != "OPS" || doc.Revision != "7" {
+		t.Fatalf("document identity = %q/%q/%q, want org.test/1, OPS and the positive page version",
+			doc.ExternalID, doc.ContainerKey, doc.Revision)
+	}
+	if doc.CanonicalURL != "https://org.test/wiki/spaces/OPS/pages/1/Deployment" {
+		t.Fatalf("canonical url = %q, want the manifest value", doc.CanonicalURL)
+	}
+	got := doc.Metadata
 	want := Metadata{
 		Host:           "org.test",
-		CanonicalURL:   "https://org.test/wiki/spaces/OPS/pages/1/Deployment",
-		Version:        7,
-		Depth:          0,
 		ParentID:       "99",
 		CreatedAt:      "2024-01-01T00:00:00Z",
-		CrawledAt:      "2026-05-22T10:16:00Z",
 		CreatedByName:  "Ada Lovelace",
 		ModifiedByName: "Grace Hopper",
-		IsSeed:         true,
-		LinkIn:         1,
-		LinkOut:        2,
 		Attachments:    1,
 		Comments:       2,
+		Attributes: map[string]any{
+			AttrDepth:     0,
+			AttrIsSeed:    true,
+			AttrLinksIn:   1,
+			AttrLinksOut:  2,
+			AttrCrawledAt: "2026-05-22T10:16:00Z",
+		},
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("metadata = %+v, want %+v", got, want)
 	}
 }
@@ -230,45 +239,106 @@ func TestLoadCorpusFillsGapsFromFrontMatter(t *testing.T) {
 		t.Fatalf("load corpus: %v", err)
 	}
 
+	doc := corpus.Documents[0]
+	if doc.CanonicalURL != "https://org.test/wiki/spaces/OPS/pages/1" {
+		t.Fatalf("canonical url = %q, want the front matter value", doc.CanonicalURL)
+	}
+	// No page version was reported, so the revision falls back to the modification time.
+	if doc.Revision != "2026-05-20T10:00:00Z" {
+		t.Fatalf("revision = %q, want the modification time fallback", doc.Revision)
+	}
 	want := Metadata{
-		CanonicalURL:   "https://org.test/wiki/spaces/OPS/pages/1",
 		CreatedAt:      "2024-01-01T00:00:00Z",
-		CrawledAt:      "2026-05-22T10:16:00Z",
 		CreatedByName:  "Ada Lovelace",
 		ModifiedByName: "Grace Hopper",
 		ParentID:       "99",
-		IsSeed:         true,
 		Attachments:    1,
 		Comments:       3,
+		Attributes: map[string]any{
+			AttrIsSeed:    true,
+			AttrCrawledAt: "2026-05-22T10:16:00Z",
+		},
 	}
-	if got := corpus.Documents[0].Metadata; got != want {
+	if got := doc.Metadata; !reflect.DeepEqual(got, want) {
 		t.Fatalf("metadata = %+v, want %+v", got, want)
 	}
-	if content := corpus.Documents[0].Chunks[0].Text; content != "# Deployment\n\nbody" {
+	if content := doc.Chunks[0].Text; content != "# Deployment\n\nbody" {
 		t.Fatalf("chunk text = %q, want the front matter stripped", content)
 	}
 }
 
+func TestLoadCorpusKeepsCrawlAttributePresence(t *testing.T) {
+	// Page 1 reports nothing the crawler could omit; page 2 reports a zero depth, an empty
+	// incoming-link list and one outgoing link. The manifest wrote an empty seed list, so
+	// every page reports its seed membership as false rather than reporting nothing.
+	metadata := `{
+  "seed_page_ids": [],
+  "pages": {
+    "1": {"local_path": "page.md", "title": "One"},
+    "2": {"local_path": "page.md", "title": "Two", "depth": 0, "incoming_links": [], "outgoing_links": ["3"]}
+  }
+}`
+
+	corpus, err := LoadCorpus(writeMetadataCorpus(t, metadata, "# Title\n\nbody\n"), DefaultChunkSize, DefaultChunkOverlap)
+	if err != nil {
+		t.Fatalf("load corpus: %v", err)
+	}
+	if len(corpus.Documents) != 2 {
+		t.Fatalf("documents = %d, want 2", len(corpus.Documents))
+	}
+
+	reported := corpus.Documents[0]
+	if _, ok := reported.Metadata.Attributes[AttrDepth]; ok {
+		t.Fatalf("depth = %v, want the attribute absent when the manifest omits it", reported.Metadata.Attributes[AttrDepth])
+	}
+	if _, ok := reported.Metadata.Attributes[AttrLinksIn]; ok {
+		t.Fatalf("linksIn = %v, want the attribute absent when the manifest omits it", reported.Metadata.Attributes[AttrLinksIn])
+	}
+	if _, ok := reported.Metadata.Attributes[AttrLinksOut]; ok {
+		t.Fatalf("linksOut = %v, want the attribute absent when the manifest omits it", reported.Metadata.Attributes[AttrLinksOut])
+	}
+	if seed, ok := reported.Metadata.Attributes[AttrIsSeed].(bool); !ok || seed {
+		t.Fatalf("isSeed = %v, want a reported false from the empty seed list", reported.Metadata.Attributes[AttrIsSeed])
+	}
+
+	zero := corpus.Documents[1]
+	if depth, ok := zero.Metadata.Attributes[AttrDepth].(int); !ok || depth != 0 {
+		t.Fatalf("depth = %v, want a reported zero", zero.Metadata.Attributes[AttrDepth])
+	}
+	if in, ok := zero.Metadata.Attributes[AttrLinksIn].(int); !ok || in != 0 {
+		t.Fatalf("linksIn = %v, want a reported zero from the empty list", zero.Metadata.Attributes[AttrLinksIn])
+	}
+	if out, ok := zero.Metadata.Attributes[AttrLinksOut].(int); !ok || out != 1 {
+		t.Fatalf("linksOut = %v, want 1", zero.Metadata.Attributes[AttrLinksOut])
+	}
+}
+
 func TestMergePageMetadataPrefersTheCrawlerRecord(t *testing.T) {
-	page := pageRecord{CanonicalURL: "https://from-json/1", CreatedByName: "JSON Author", CommentCount: 5}
-	front := frontMatter{CanonicalURL: "https://from-front/1", CreatedBy: "Front Author", CommentCount: 9}
+	page := pageRecord{CreatedByName: "JSON Author", CommentCount: 5}
+	front := frontMatter{CreatedBy: "Front Author", CommentCount: 9}
 	seeds := map[string]bool{"1": true}
 
 	got := mergePageMetadata("1", page, front, seeds)
-	if got.CanonicalURL != "https://from-json/1" || got.CreatedByName != "JSON Author" || got.Comments != 5 {
+	if got.CreatedByName != "JSON Author" || got.Comments != 5 {
 		t.Fatalf("metadata = %+v, want the metadata.json values", got)
 	}
 
 	// seed_page_ids is authoritative: a page missing from it is not a seed even when
-	// its front matter claims otherwise.
+	// its front matter claims otherwise, and the reported value is false, not absent.
 	frontSeed := frontMatter{IsSeed: new(true)}
-	if mergePageMetadata("2", pageRecord{}, frontSeed, seeds).IsSeed {
-		t.Fatal("a page outside seed_page_ids must not be marked as a seed")
+	notSeed := mergePageMetadata("2", pageRecord{}, frontSeed, seeds)
+	if seed, ok := notSeed.Attributes[AttrIsSeed].(bool); !ok || seed {
+		t.Fatalf("isSeed = %v, want a reported false for a page outside seed_page_ids", notSeed.Attributes[AttrIsSeed])
 	}
 
 	// Without seed_page_ids the front matter is the only source.
-	if !mergePageMetadata("2", pageRecord{}, frontSeed, map[string]bool{}).IsSeed {
+	if seed, ok := mergePageMetadata("2", pageRecord{}, frontSeed, nil).Attributes[AttrIsSeed].(bool); !ok || !seed {
 		t.Fatal("front matter is_seed must be honoured when the crawler writes no seed list")
+	}
+
+	// With neither, seed membership is reported by nobody and the attribute is absent.
+	if _, ok := mergePageMetadata("2", pageRecord{}, frontMatter{}, nil).Attributes[AttrIsSeed]; ok {
+		t.Fatal("an export that reports no seed membership must leave the attribute absent")
 	}
 }
 
@@ -303,32 +373,112 @@ func TestParseFrontMatterIgnoresBrokenYAML(t *testing.T) {
 
 func TestMetadataFingerprintTracksEveryStoredValue(t *testing.T) {
 	base := DocumentInput{
-		Title:      "Deployment",
-		SpaceKey:   "OPS",
-		SourceURL:  "https://org.test/1",
-		ModifiedAt: "2026-05-20T10:00:00Z",
-		Metadata:   Metadata{Depth: 1, CreatedByName: "Ada Lovelace"},
+		ID:           "docs/1",
+		Title:        "Deployment",
+		ContainerKey: "OPS",
+		CanonicalURL: "https://org.test/canonical/1",
+		SourceURL:    "https://org.test/1",
+		ModifiedAt:   "2026-05-20T10:00:00Z",
+		Metadata: Metadata{
+			CreatedByName: "Ada Lovelace",
+			Attributes:    map[string]any{AttrDepth: 1, AttrIsSeed: false},
+		},
 	}
-	if again := base; again.MetadataFingerprint() != base.MetadataFingerprint() {
-		t.Fatal("the same document must produce the same fingerprint")
-	}
-
-	cases := map[string]DocumentInput{
-		"title":       {Title: "Deployment renamed"},
-		"space":       {SpaceKey: "ENG"},
-		"source url":  {SourceURL: "https://org.test/2"},
-		"modified at": {ModifiedAt: "2026-05-21T10:00:00Z"},
-		"depth":       {Metadata: Metadata{Depth: 2, CreatedByName: "Ada Lovelace"}},
-		"author":      {Metadata: Metadata{Depth: 1, CreatedByName: "Grace Hopper"}},
-		"seed":        {Metadata: Metadata{Depth: 1, CreatedByName: "Ada Lovelace", IsSeed: true}},
-		"links":       {Metadata: Metadata{Depth: 1, CreatedByName: "Ada Lovelace", LinkIn: 3}},
+	baseFingerprint, err := base.MetadataFingerprint()
+	if err != nil {
+		t.Fatalf("fingerprint: %v", err)
 	}
 
-	for name, changed := range cases {
+	again, err := base.MetadataFingerprint()
+	if err != nil || again != baseFingerprint {
+		t.Fatalf("the same document must produce the same fingerprint: %q then %q (%v)", baseFingerprint, again, err)
+	}
+
+	// The insertion order of an attribute map cannot matter.
+	reordered := base
+	reordered.Metadata.Attributes = map[string]any{AttrIsSeed: false, AttrDepth: 1}
+	if fingerprint, err := reordered.MetadataFingerprint(); err != nil || fingerprint != baseFingerprint {
+		t.Fatalf("attribute order changed the fingerprint: %q, want %q (%v)", fingerprint, baseFingerprint, err)
+	}
+
+	// Nil and empty attributes are the same document as far as the fingerprint goes.
+	nilAttributes := base
+	nilAttributes.Metadata.Attributes = nil
+	emptyAttributes := base
+	emptyAttributes.Metadata.Attributes = map[string]any{}
+	nilPrint, err := nilAttributes.MetadataFingerprint()
+	if err != nil {
+		t.Fatalf("fingerprint without attributes: %v", err)
+	}
+	if emptyPrint, err := emptyAttributes.MetadataFingerprint(); err != nil || emptyPrint != nilPrint {
+		t.Fatalf("empty attributes fingerprint = %q, want the nil-attributes %q (%v)", emptyPrint, nilPrint, err)
+	}
+
+	changes := map[string]func(*DocumentInput){
+		"title":             func(d *DocumentInput) { d.Title = "Deployment renamed" },
+		"container":         func(d *DocumentInput) { d.ContainerKey = "ENG" },
+		"canonical url":     func(d *DocumentInput) { d.CanonicalURL = "https://org.test/canonical/2" },
+		"source url":        func(d *DocumentInput) { d.SourceURL = "https://org.test/2" },
+		"modified at":       func(d *DocumentInput) { d.ModifiedAt = "2026-05-21T10:00:00Z" },
+		"author":            func(d *DocumentInput) { d.Metadata.CreatedByName = "Grace Hopper" },
+		"attribute changed": func(d *DocumentInput) { d.Metadata.Attributes[AttrDepth] = 2 },
+		"attribute removed": func(d *DocumentInput) { delete(d.Metadata.Attributes, AttrIsSeed) },
+		"attribute added":   func(d *DocumentInput) { d.Metadata.Attributes[AttrLinksIn] = 3 },
+	}
+	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
-			if changed.MetadataFingerprint() == base.MetadataFingerprint() {
+			changed := base
+			changed.Metadata.Attributes = map[string]any{AttrDepth: 1, AttrIsSeed: false}
+			change(&changed)
+			fingerprint, err := changed.MetadataFingerprint()
+			if err != nil {
+				t.Fatalf("fingerprint: %v", err)
+			}
+			if fingerprint == baseFingerprint {
 				t.Fatalf("a changed %s must change the fingerprint", name)
 			}
 		})
 	}
+
+	t.Run("unserializable attributes", func(t *testing.T) {
+		broken := base
+		broken.Metadata.Attributes = map[string]any{"bad": func() {}}
+		if _, err := broken.MetadataFingerprint(); err == nil {
+			t.Fatal("attributes that cannot be serialized must be an error, not a fingerprint")
+		}
+	})
+
+	t.Run("direct crawl timestamp", func(t *testing.T) {
+		direct := DocumentInput{
+			ID:         "docs/1",
+			SourceType: TypeConfluence,
+			Metadata:   Metadata{Attributes: map[string]any{AttrCrawledAt: "2026-05-22T10:16:00Z"}},
+		}
+		later := direct
+		later.Metadata.Attributes = map[string]any{AttrCrawledAt: "2026-05-22T11:00:00Z"}
+		first, err := direct.MetadataFingerprint()
+		if err != nil {
+			t.Fatalf("fingerprint: %v", err)
+		}
+		second, err := later.MetadataFingerprint()
+		if err != nil || second != first {
+			t.Fatalf("a fresh crawl time must not change a direct crawl fingerprint: %q then %q (%v)", first, second, err)
+		}
+		// The stored map keeps its value: only the hash input left it out.
+		if direct.Metadata.Attributes[AttrCrawledAt] != "2026-05-22T10:16:00Z" {
+			t.Fatalf("fingerprinting mutated the stored attributes: %v", direct.Metadata.Attributes)
+		}
+
+		export := direct
+		export.SourceType = TypeConfluence2md
+		exportLater := later
+		exportLater.SourceType = TypeConfluence2md
+		exportFirst, err := export.MetadataFingerprint()
+		if err != nil {
+			t.Fatalf("fingerprint: %v", err)
+		}
+		if exportSecond, err := exportLater.MetadataFingerprint(); err != nil || exportSecond == exportFirst {
+			t.Fatalf("an export crawl time is stored metadata and must change the fingerprint: %q then %q (%v)", exportFirst, exportSecond, err)
+		}
+	})
 }

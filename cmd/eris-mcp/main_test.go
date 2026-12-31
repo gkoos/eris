@@ -178,9 +178,9 @@ func TestQueryRequestFromArgsAcceptsCommaSeparatedFacets(t *testing.T) {
 func TestQueryRequestFromArgsMapsMetadataFilters(t *testing.T) {
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
 	args := map[string]any{
-		"spaceKey":       "ENG",
-		"spaces":         []any{"ENG", "OPS"},
-		"pageId":         "1001",
+		"containerKey":   "ENG",
+		"containers":     []any{"ENG", "OPS"},
+		"externalId":     "1001",
 		"parentId":       "1000",
 		"fromDate":       "2026-01-01",
 		"toDate":         "2026-02-01",
@@ -200,11 +200,11 @@ func TestQueryRequestFromArgsMapsMetadataFilters(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if req.Filters.SpaceKey != "ENG" || req.Filters.PageID != "1001" || req.Filters.ParentID != "1000" || req.Filters.Host != "wiki.example.com" {
+	if req.Filters.ContainerKey != "ENG" || req.Filters.ExternalID != "1001" || req.Filters.ParentID != "1000" || req.Filters.Host != "wiki.example.com" {
 		t.Fatalf("unexpected identity filters: %+v", req.Filters)
 	}
-	if len(req.Filters.Spaces) != 2 || req.Filters.Spaces[0] != "ENG" || req.Filters.Spaces[1] != "OPS" {
-		t.Fatalf("unexpected spaces: %v", req.Filters.Spaces)
+	if len(req.Filters.Containers) != 2 || req.Filters.Containers[0] != "ENG" || req.Filters.Containers[1] != "OPS" {
+		t.Fatalf("unexpected spaces: %v", req.Filters.Containers)
 	}
 	if req.Filters.Author != "Ada Lovelace" || req.Filters.CreatedBy != "Ada Lovelace" || req.Filters.ModifiedBy != "Grace Hopper" {
 		t.Fatalf("unexpected author filters: %+v", req.Filters)
@@ -239,13 +239,13 @@ func TestQueryRequestFromArgsMapsSources(t *testing.T) {
 }
 
 func TestQueryRequestFromArgsAcceptsCommaSeparatedSpaces(t *testing.T) {
-	req, err := queryRequestFromArgs("page", map[string]any{"spaces": "ENG, OPS ,"}, time.Now().UTC(), builtinDefaults(t))
+	req, err := queryRequestFromArgs("page", map[string]any{"containers": "ENG, OPS ,"}, time.Now().UTC(), builtinDefaults(t))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if len(req.Filters.Spaces) != 2 || req.Filters.Spaces[0] != "ENG" || req.Filters.Spaces[1] != "OPS" {
-		t.Fatalf("unexpected spaces: %v", req.Filters.Spaces)
+	if len(req.Filters.Containers) != 2 || req.Filters.Containers[0] != "ENG" || req.Filters.Containers[1] != "OPS" {
+		t.Fatalf("unexpected spaces: %v", req.Filters.Containers)
 	}
 }
 

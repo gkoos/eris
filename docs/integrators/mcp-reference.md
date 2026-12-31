@@ -8,7 +8,7 @@ Use the [setup guide](../users/mcp.md) to start `eris-mcp` over stdio. The serve
 
 1. Handle protocol and transport failures first. For a returned tool result, check `isError` before decoding any success fields.
 2. Read the text content block. A successful call carries a JSON **string** there. Parse it once to obtain the Eris payload.
-3. Check `schemaVersion` (currently `"1"`), `tool` and `dbPath`. These identify the response. CLI `command` and `pagination` are not required MCP fields.
+3. Check `schemaVersion` (currently `"2"`), `tool` and `dbPath`. These identify the response. CLI `command` and `pagination` are not required MCP fields.
 4. Treat error text as diagnostics. Do not assume a failed tool call contains JSON. Bound retries for a transient lock. Correct invalid input or settings before retrying.
 
 ## Tool matrix
@@ -19,7 +19,7 @@ Every tool accepts an optional `dbPath`. Resolution order is per-call path, `ERI
 | --- | --- | --- |
 | `eris.stats` | None | `stats` with counts, metadata coverage, vector state and freshness |
 | `eris.list_sources` | None | `count`, `sources` with indexed IDs, types and document and chunk counts |
-| `eris.list_spaces` | None | `count`, `spaces` with nonempty space keys |
+| `eris.list_containers` | None | `count`, `containers` with nonempty container keys |
 | `eris.search` | `query` | `request`, `count`, `total`, `results` and optional `facets` |
 | `eris.facets` | `query` | `request`, `total`, `facets`. No result rows. |
 | `eris.get_document` | `documentId` | `document`, `sections`, paged text |
@@ -64,13 +64,13 @@ Search returns excerpts. Read a complete section before relying on a statement t
 | --- | --- |
 | Ranking | `mode`, `fusion`, `alpha`, `rrfK`, `candidateK`, `topK` |
 | Presentation | `offset`, `limit`, `expand`, `group` (`document`), `maxPerPage`, `facets` |
-| Scope | `sources`, `spaces`, `spaceKey`, `host`, `pageId`, `parentId` |
+| Scope | `sources`, `containers`, `containerKey`, `host`, `externalId`, `parentId`, `attributes` |
 | Metadata | `author`, `createdBy`, `modifiedBy`, `depthMin`, `depthMax`, `seedOnly`, `hasAttachments` |
 | Dates | `fromDate`, `toDate`, `updatedSince` |
 | Provider | `embeddingProvider`, `embeddingModel`, `embeddingDim`, `embeddingBaseURL`, `embeddingApiKeyEnv`, `embeddingAuthHeader`, `embeddingAuthScheme`, `embeddingSkip` |
 | Input | `embeddingDocumentPrefix`, `embeddingQueryPrefix`, `embeddingContext` |
 
-Use arrays for `sources`, `spaces`, `facets` and `embeddingContext`. `spaces` takes precedence over `spaceKey`. Use native numbers and booleans. Some malformed search values silently fall back to defaults. Validate inputs in the client. Ranking priors and source weights come from configuration.
+Use arrays for `sources`, `containers`, `facets` and `embeddingContext`. `containers` takes precedence over `containerKey`. Use native numbers and booleans. Some malformed search values silently fall back to defaults. Validate inputs in the client. Ranking priors and source weights come from configuration.
 
 Without overrides, search uses hybrid weighted fusion, alpha 0.70, RRF constant 60, 50 candidates per channel and a top 10. The search offset counts ranked rows. `limit: 0` inherits `topK`. `total` reflects the ranked set after the top-K cutoff. Facets count documents before that cutoff. The facets tool forces document grouping and defaults to space, author and source. Its empty facet map is `{}`.
 

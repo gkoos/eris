@@ -11,7 +11,7 @@ import (
 )
 
 // defaultFacetDimensions is what eris.facets counts when the caller does not pick.
-var defaultFacetDimensions = []string{"space", "author", "source"}
+var defaultFacetDimensions = []string{"container", "author", "source"}
 
 // facetsTool registers eris.facets: the same request surface as a search, but only
 // the shape of the matching set. A client asks "where does this query live" without
@@ -19,7 +19,7 @@ var defaultFacetDimensions = []string{"space", "author", "source"}
 func facetsTool(s *server.MCPServer, name string) {
 	tool := mcp.NewTool(name,
 		append([]mcp.ToolOption{
-			mcp.WithDescription("Count the documents a search matches per space, author and source, without returning them"),
+			mcp.WithDescription("Count the documents a search matches per container, author and source, without returning them"),
 		}, searchArgumentOptions()...)...)
 
 	s.AddTool(tool, func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {

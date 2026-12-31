@@ -57,7 +57,7 @@ func TestLoadFilesIdentifiesDocumentsByPath(t *testing.T) {
 	}
 
 	readme := corpus.Documents[0]
-	if readme.PageID != "README.md" || readme.LocalPath != "README.md" || readme.SourceID != "notes" || readme.SourceType != TypeFolder {
+	if readme.ExternalID != "README.md" || readme.LocalPath != "README.md" || readme.SourceID != "notes" || readme.SourceType != TypeFolder {
 		t.Fatalf("README identity = %+v", readme)
 	}
 	if readme.Title != "Project" {
@@ -126,7 +126,7 @@ func TestFilesSourceLeavesOutNamesThatAreNotValidText(t *testing.T) {
 	}
 
 	corpus := loadFilesSource(t, root)
-	if len(corpus.Documents) != 1 || corpus.Documents[0].PageID != "good.md" {
+	if len(corpus.Documents) != 1 || corpus.Documents[0].ExternalID != "good.md" {
 		t.Fatalf("documents = %+v, want only good.md", corpus.Documents)
 	}
 	if corpus.SkipReasons[string(extract.ReasonNotText)] != 1 {
@@ -153,7 +153,7 @@ func TestFilesSourceLeavesOutExcludedPaths(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 	for _, doc := range corpus.Documents {
-		if doc.PageID == "index.md" {
+		if doc.ExternalID == "index.md" {
 			t.Fatalf("the excluded file was read as a document: %+v", doc)
 		}
 	}

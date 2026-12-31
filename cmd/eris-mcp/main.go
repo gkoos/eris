@@ -37,7 +37,7 @@ var tools = []struct {
 	register func(*server.MCPServer, string)
 }{
 	{"search", searchTool},
-	{"list_spaces", listSpacesTool},
+	{"list_containers", listContainersTool},
 	{"list_sources", listSourcesTool},
 	{"stats", statsTool},
 	{"facets", facetsTool},
@@ -252,10 +252,15 @@ func queryRequestFromArgs(text string, args map[string]any, now time.Time, defau
 		return indexerapi.QueryRequest{}, fmt.Errorf("maxPerPage must be >= 0")
 	}
 
-	req.Filters.SpaceKey = getString(args, "spaceKey", "")
-	req.Filters.Spaces = getStrings(args, "spaces")
+	req.Filters.ContainerKey = getString(args, "containerKey", "")
+	req.Filters.Containers = getStrings(args, "containers")
 	req.Filters.Sources = getStrings(args, "sources")
-	req.Filters.PageID = getString(args, "pageId", "")
+	req.Filters.ExternalID = getString(args, "externalId", "")
+	attributes, err := getAttributes(args, "attributes")
+	if err != nil {
+		return indexerapi.QueryRequest{}, err
+	}
+	req.Filters.Attributes = attributes
 	req.Filters.ParentID = getString(args, "parentId", "")
 	req.Filters.FromDate = getString(args, "fromDate", "")
 	req.Filters.ToDate = getString(args, "toDate", "")
@@ -383,6 +388,30 @@ func splitAmountUnit(value string) (int, string, bool) {
 	}
 
 	return amount, strings.TrimSpace(strings.ToLower(value[digits:])), true
+}
+
+// getAttributes reads the attributes filter argument: a JSON object whose values are
+// exact, case-sensitive matches for top-level string, number and boolean attributes. The
+// SDK decodes JSON numbers as float64, which the index normalises before binding, so 1 and
+// 1.0 are the same filter value. A value that is not a scalar is refused here, before any
+// request is made.
+func getAttributes(args map[string]any, key string) (map[string]any, error) {
+	v, ok := args[key]
+	if !ok || v == nil {
+		return nil, nil
+	}
+	attributes, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%s must be a JSON object of attribute names and values", key)
+	}
+	if len(attributes) == 0 {
+		return nil, nil
+	}
+	if err := indexerapi.ValidateAttributes(attributes); err != nil {
+		return nil, err
+	}
+
+	return attributes, nil
 }
 
 // getBool reads a boolean argument, accepting the strings a client may send.

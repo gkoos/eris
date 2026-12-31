@@ -104,7 +104,7 @@ func TestRunQueryJSONSuccess(t *testing.T) {
 	if !strings.Contains(queryOutput, `"command": "query"`) {
 		t.Fatalf("expected query json command field in output")
 	}
-	if !strings.Contains(queryOutput, `"schemaVersion": "1"`) {
+	if !strings.Contains(queryOutput, `"schemaVersion": "2"`) {
 		t.Fatalf("expected schemaVersion in output")
 	}
 	if !strings.Contains(queryOutput, `"results":`) {
@@ -202,10 +202,10 @@ func TestRunQueryParentFilterJSON(t *testing.T) {
 	if !strings.Contains(queryOutput, `"ParentID": "1"`) {
 		t.Fatalf("expected the parent filter in the echoed request, output=%s", queryOutput)
 	}
-	if !strings.Contains(queryOutput, `"pageId": "2"`) {
+	if !strings.Contains(queryOutput, `"externalId": "2"`) {
 		t.Fatalf("expected the direct child in the results, output=%s", queryOutput)
 	}
-	if strings.Contains(queryOutput, `"pageId": "1"`) {
+	if strings.Contains(queryOutput, `"externalId": "1"`) {
 		t.Fatalf("expected the parent page to be excluded, output=%s", queryOutput)
 	}
 }
@@ -343,7 +343,7 @@ func TestRunQueryFacetsJSONAndText(t *testing.T) {
 		})
 	}
 
-	jsonOutput := query("--facets", "space,author", "--json")
+	jsonOutput := query("--facets", "container,author", "--json")
 	for _, want := range []string{
 		`"Facets": [`,
 		`"facets": {`,
@@ -357,8 +357,8 @@ func TestRunQueryFacetsJSONAndText(t *testing.T) {
 		}
 	}
 
-	textOutput := query("--facets", "space,author")
-	for _, want := range []string{"facets:", "- space: ENG=1, OPS=1", "- author: Ada Lovelace=1, Grace Hopper=1"} {
+	textOutput := query("--facets", "container,author")
+	for _, want := range []string{"facets:", "- container: ENG=1, OPS=1", "- author: Ada Lovelace=1, Grace Hopper=1"} {
 		if !strings.Contains(textOutput, want) {
 			t.Fatalf("expected %q in the text output, output=%s", want, textOutput)
 		}
@@ -366,7 +366,7 @@ func TestRunQueryFacetsJSONAndText(t *testing.T) {
 
 	// An offset past the end of the results still has a matching set behind it, so the
 	// counts have to survive in both outputs.
-	emptyJSON := query("--facets", "space", "--top-k", "1", "--offset", "1", "--json")
+	emptyJSON := query("--facets", "container", "--top-k", "1", "--offset", "1", "--json")
 	if !strings.Contains(emptyJSON, `"count": 0`) {
 		t.Fatalf("expected an empty page, output=%s", emptyJSON)
 	}
@@ -374,8 +374,8 @@ func TestRunQueryFacetsJSONAndText(t *testing.T) {
 		t.Fatalf("expected the facets in the empty page json, output=%s", emptyJSON)
 	}
 
-	emptyText := query("--facets", "space", "--top-k", "1", "--offset", "1")
-	for _, want := range []string{"no results", "facets:", "- space: ENG=1, OPS=1"} {
+	emptyText := query("--facets", "container", "--top-k", "1", "--offset", "1")
+	for _, want := range []string{"no results", "facets:", "- container: ENG=1, OPS=1"} {
 		if !strings.Contains(emptyText, want) {
 			t.Fatalf("expected %q in the empty page text output, output=%s", want, emptyText)
 		}
@@ -483,6 +483,9 @@ func TestBuildExplainSummaryUsesEffectiveFusionForLexicalMode(t *testing.T) {
 	}
 }
 
+// captureStdout runs fn with stdout redirected into a pipe and returns everything it
+// wrote. The pipe is drained while fn runs, so output larger than the pipe buffer (the
+// usage text, a full JSON payload) cannot block the writer.
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
 
@@ -492,21 +495,31 @@ func captureStdout(t *testing.T, fn func()) string {
 		t.Fatalf("create stdout pipe: %v", err)
 	}
 	os.Stdout = w
+	// A fatal assertion inside fn ends the goroutine without running the lines below, so
+	// the write end is closed and stdout restored here as well, letting the reader finish.
+	defer func() {
+		_ = w.Close()
+		os.Stdout = original
+	}()
+
+	done := make(chan string, 1)
+	go func() {
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(r)
+		_ = r.Close()
+		done <- buf.String()
+	}()
 
 	fn()
 
 	_ = w.Close()
 	os.Stdout = original
 
-	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(r); err != nil {
-		t.Fatalf("read stdout pipe: %v", err)
-	}
-	_ = r.Close()
-
-	return buf.String()
+	return <-done
 }
 
+// captureStderr drains the pipe while fn runs, as captureStdout does: a failure message and
+// the usage text that may follow it can exceed the pipe buffer.
 func captureStderr(t *testing.T, fn func()) string {
 	t.Helper()
 
@@ -516,19 +529,25 @@ func captureStderr(t *testing.T, fn func()) string {
 		t.Fatalf("create stderr pipe: %v", err)
 	}
 	os.Stderr = w
+	defer func() {
+		_ = w.Close()
+		os.Stderr = original
+	}()
+
+	done := make(chan string, 1)
+	go func() {
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(r)
+		_ = r.Close()
+		done <- buf.String()
+	}()
 
 	fn()
 
 	_ = w.Close()
 	os.Stderr = original
 
-	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(r); err != nil {
-		t.Fatalf("read stderr pipe: %v", err)
-	}
-	_ = r.Close()
-
-	return buf.String()
+	return <-done
 }
 
 // writeIndexFixture creates a minimal valid confluence2md output folder.

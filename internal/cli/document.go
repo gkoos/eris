@@ -13,8 +13,10 @@ import (
 )
 
 // documentOutputSchemaVersion versions the document payload on its own, as every command's
-// JSON contract is versioned separately.
-const documentOutputSchemaVersion = "1"
+// JSON contract is versioned separately. It is "2" since the document contract normalized:
+// documents carry externalId, containerKey and revision, with connector attributes under
+// metadata.attributes.
+const documentOutputSchemaVersion = "2"
 
 func (a *App) runDocument(args []string) int {
 	fs := flag.NewFlagSet("document", flag.ContinueOnError)

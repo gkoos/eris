@@ -27,10 +27,11 @@ const (
 	exitCodeInvalidUsage = 2
 
 	defaultDBFileName = "eris.db"
-	outputSchemaV1    = service.OutputSchemaVersion
+	outputSchema      = service.OutputSchemaVersion
 
 	// indexOutputSchemaVersion is 2 because the index payload reports a list of sources
-	// where version 1 reported one inputFolder and metadataPath. Query and stats keep 1.
+	// where version 1 reported one inputFolder and metadataPath. It is independent of the
+	// document and query contract, which the index payload does not carry.
 	indexOutputSchemaVersion = "2"
 )
 
@@ -418,7 +419,7 @@ func registerEmbeddingFlags(fs *flag.FlagSet, values *embeddingFlags) {
 	fs.Var(&values.queryParams, "embedding-query-param", "Extra query parameter in key=value form; repeatable")
 	fs.StringVar(&values.docPrefix, "embedding-document-prefix", "", "Text prefix applied to indexed text")
 	fs.StringVar(&values.queryPrefix, "embedding-query-prefix", "", "Text prefix applied to query text")
-	fs.StringVar(&values.context, "embedding-context", "", "Document context header, comma separated: title, space, section")
+	fs.StringVar(&values.context, "embedding-context", "", "Document context header, comma separated: title, space, section. The space line carries the document's container")
 	fs.IntVar(&values.batchSize, "embedding-batch-size", 0, "Inputs per embedding request")
 	fs.DurationVar(&values.timeout, "embedding-timeout", 0, "Per-request timeout, for example 30s")
 	fs.IntVar(&values.maxRetries, "embedding-max-retries", 0, "Retries after the first attempt; -1 disables retries")
@@ -583,8 +584,8 @@ func (a *App) runQuery(args []string) int {
 	offset := fs.Int("offset", 0, "Result offset within ranked list")
 	limit := fs.Int("limit", 0, "Result limit after offset (defaults to --top-k)")
 	candidateK := fs.Int("candidate-k", query.DefaultCandidateK, "Candidate count per retrieval channel")
-	spaceList := &stringListFlag{}
-	fs.Var(spaceList, "space", "Filter by space_key; repeatable")
+	containerList := &stringListFlag{}
+	fs.Var(containerList, "container", "Filter by container key (a Confluence space key, a Jira project key); repeatable")
 	sourceList := &stringListFlag{}
 	fs.Var(sourceList, "source", "Filter by source id; repeatable")
 	var sourceWeightSpecs stringListFlag
@@ -593,22 +594,23 @@ func (a *App) runQuery(args []string) int {
 	createdBy := fs.String("created-by", "", "Filter by creator name")
 	modifiedBy := fs.String("modified-by", "", "Filter by last modifier name")
 	host := fs.String("host", "", "Filter by crawled host")
-	depthMin := fs.Int("depth-min", -1, "Minimum crawl depth; 1 excludes seeds")
-	depthMax := fs.Int("depth-max", -1, "Maximum crawl depth")
-	seedOnly := fs.Bool("seed-only", false, "Keep only the pages the crawl started from")
+	depthMin := fs.Int("depth-min", -1, "Minimum crawl depth; 1 excludes seeds. Crawl sources only: only a page that reports a depth matches")
+	depthMax := fs.Int("depth-max", -1, "Maximum crawl depth. Crawl sources only: only a page that reports a depth matches")
+	seedOnly := fs.Bool("seed-only", false, "Keep only the pages the crawl started from. Crawl sources only")
 	hasAttachments := fs.Bool("has-attachments", false, "Keep only pages that carry an attachment")
 	updatedSince := fs.String("updated-since", "", "Keep pages modified within an age such as 30d, 2w or 12h")
 	priors := fs.String("priors", "", "Metadata ranking priors, comma separated: recency, authority, seed, depth, richness")
 	priorStrength := fs.Float64("prior-strength", 0, "Maximum relative score adjustment from priors (0..1; unset means the default)")
 	recencyHalfLife := fs.String("recency-half-life", "", "Age at which the recency prior falls to half, for example 180d or 6w")
-	pageID := fs.String("page-id", "", "Filter by page_id")
+	pageID := fs.String("external-id", "", "Filter by the source's own document id, such as a page id")
+	attributesFlag := fs.String("attributes", "", `Exact attribute filter as a JSON object, for example '{"statusCategory":"done","priority":1}'; every key must match`)
 	parent := fs.String("parent", "", "Filter by parent page id, keeping its direct children")
 	fromDate := fs.String("from", "", "Lower bound for last_modified_at (YYYY-MM-DD)")
 	toDate := fs.String("to", "", "Upper bound for last_modified_at (YYYY-MM-DD)")
 	expand := fs.Int("expand", 0, "Adjacent chunk expansion count")
 	maxPerPage := fs.Int("max-per-page", 0, "Cap chunks per document in the results (0 means unlimited)")
 	group := fs.String("group", "", "Result granularity: document (one result per page); unset keeps chunks")
-	facets := fs.String("facets", "", "Facet counts over the matching set, comma separated: space, author, source")
+	facets := fs.String("facets", "", "Facet counts over the matching set, comma separated: container, author, source")
 	jsonOutput := fs.Bool("json", false, "Emit machine-readable JSON results")
 	explain := fs.Bool("explain", false, "Include score breakdown and diagnostics")
 	lexicalOnly := fs.Bool("lexical-only", false, "Force lexical retrieval, requiring no embedding provider")
@@ -709,6 +711,11 @@ func (a *App) runQuery(args []string) int {
 		return exitCodeInvalidUsage
 	}
 	facetList, err := query.ParseFacets(*facets)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "query: %v\n", err)
+		return exitCodeInvalidUsage
+	}
+	attributeFilters, err := parseAttributeFilters(*attributesFlag)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "query: %v\n", err)
 		return exitCodeInvalidUsage
@@ -815,10 +822,11 @@ func (a *App) runQuery(args []string) int {
 		Embedding:     embeddingOptions,
 		SourceWeights: sourceWeights,
 		Filters: db.SearchFilters{
-			SpaceKey:       firstSpace(*spaceList),
-			Spaces:         []string(*spaceList),
+			ContainerKey:   firstContainer(*containerList),
+			Containers:     []string(*containerList),
 			Sources:        []string(*sourceList),
-			PageID:         *pageID,
+			ExternalID:     *pageID,
+			Attributes:     attributeFilters,
 			ParentID:       *parent,
 			FromDate:       *fromDate,
 			ToDate:         *toDate,
@@ -850,7 +858,7 @@ func (a *App) runQuery(args []string) int {
 
 	if *jsonOutput {
 		payload := map[string]any{
-			"schemaVersion": outputSchemaV1,
+			"schemaVersion": outputSchema,
 			"command":       "query",
 			"dbPath":        dbPath,
 			"request":       req,
@@ -882,7 +890,7 @@ func (a *App) runQuery(args []string) int {
 	}
 
 	for _, res := range results {
-		fmt.Printf("%d. [%s] %s (chunk %d)\n", res.Rank, res.PageID, res.Title, res.ChunkIndex)
+		fmt.Printf("%d. [%s] %s (chunk %d)\n", res.Rank, res.ExternalID, res.Title, res.ChunkIndex)
 		fmt.Printf("   score=%.4f lexical=%.4f vector=%.4f fusion=%s\n", res.Fused, res.Lexical, res.Vector, res.Fusion)
 		if res.ContextChunkCount > 0 {
 			fmt.Printf("   context-range=%d..%d (%d chunks)\n", res.ContextStartIndex, res.ContextEndIndex, res.ContextChunkCount)
@@ -1319,7 +1327,7 @@ func (a *App) runRemoveSource(sourceID, dbPathFlag, configuredPath string, jsonO
 
 	if jsonOutput {
 		b, _ := json.MarshalIndent(map[string]any{
-			"schemaVersion":      outputSchemaV1,
+			"schemaVersion":      outputSchema,
 			"command":            "remove-source",
 			"dbPath":             resp.DBPath,
 			"sourceId":           resp.SourceID,
@@ -1352,7 +1360,7 @@ func rebuildDBPath(dbPathFlag, configuredPath string) (string, error) {
 func printRebuildInit(resp *service.RebuildInitResponse, jsonOutput bool) int {
 	if jsonOutput {
 		b, _ := json.MarshalIndent(map[string]any{
-			"schemaVersion": outputSchemaV1,
+			"schemaVersion": outputSchema,
 			"command":       "rebuild-init",
 			"dbPath":        resp.DBPath,
 			"replaced":      resp.Replaced,
@@ -1372,7 +1380,7 @@ func printRebuildInit(resp *service.RebuildInitResponse, jsonOutput bool) int {
 func printRebuildPublish(resp *service.RebuildPublishResponse, jsonOutput bool) int {
 	if jsonOutput {
 		b, _ := json.MarshalIndent(map[string]any{
-			"schemaVersion": outputSchemaV1,
+			"schemaVersion": outputSchema,
 			"command":       "rebuild-publish",
 			"dbPath":        resp.DBPath,
 			"sources":       resp.Sources,
@@ -1389,7 +1397,7 @@ func printRebuildPublish(resp *service.RebuildPublishResponse, jsonOutput bool) 
 func printRebuildDiscard(resp *service.RebuildDiscardResponse, jsonOutput bool) int {
 	if jsonOutput {
 		b, _ := json.MarshalIndent(map[string]any{
-			"schemaVersion": outputSchemaV1,
+			"schemaVersion": outputSchema,
 			"command":       "rebuild-discard",
 			"dbPath":        resp.DBPath,
 			"discarded":     resp.Discarded,
@@ -1548,14 +1556,18 @@ func (a *App) printUsage(out *os.File) {
 	_, _ = fmt.Fprintln(out, "  eris help")
 	_, _ = fmt.Fprintln(out)
 	_, _ = fmt.Fprintln(out, "Metadata filters, accepted by query (metadata comes from the crawler output):")
-	_, _ = fmt.Fprintln(out, "  --space <key>                space_key, repeatable")
+	_, _ = fmt.Fprintln(out, "  --container <key>            container key (a Confluence space key, a Jira project key), repeatable")
 	_, _ = fmt.Fprintln(out, "  --source <id>                source id from indexing, repeatable")
-	_, _ = fmt.Fprintln(out, "  --page-id <id>               single page")
+	_, _ = fmt.Fprintln(out, "  --external-id <id>           the source's own document id, such as a page id")
+	_, _ = fmt.Fprintln(out, "  --attributes <json>          exact attribute filter as a JSON object, for example")
+	_, _ = fmt.Fprintln(out, `                               '{"statusCategory":"done","priority":1}'; every key must match`)
 	_, _ = fmt.Fprintln(out, "  --host <host>                crawled host, for corpora that span sites")
 	_, _ = fmt.Fprintln(out, "  --author <name>              creator or last modifier, case-insensitive")
 	_, _ = fmt.Fprintln(out, "  --created-by <name>          creator only           --modified-by <name>  last modifier only")
-	_, _ = fmt.Fprintln(out, "  --depth-min N --depth-max N  crawl depth range; 1 excludes seed pages")
-	_, _ = fmt.Fprintln(out, "  --seed-only                  only the pages the crawl started from")
+	_, _ = fmt.Fprintln(out, "  --depth-min N --depth-max N  crawl depth range; 1 excludes seed pages. Crawl sources only:")
+	_, _ = fmt.Fprintln(out, "                               only a page that reports a depth matches, so a folder or")
+	_, _ = fmt.Fprintln(out, "                               GitHub document never does")
+	_, _ = fmt.Fprintln(out, "  --seed-only                  only the pages the crawl started from. Crawl sources only")
 	_, _ = fmt.Fprintln(out, "  --has-attachments            only pages that carry an attachment")
 	_, _ = fmt.Fprintln(out, "  --from/--to YYYY-MM-DD       last_modified_at bounds   --updated-since 30d|2w|12h")
 	_, _ = fmt.Fprintln(out)
@@ -1599,10 +1611,10 @@ func (a *App) printUsage(out *os.File) {
 	_, _ = fmt.Fprintln(out, "environment variable, then the configuration file, then the built-in default.")
 }
 
-// firstSpace returns the first value that carries something other than whitespace. It
-// keeps the single-valued SpaceKey field populated for callers that still read it
-// while Spaces carries the whole list.
-func firstSpace(values []string) string {
+// firstContainer returns the first value that carries something other than whitespace. It
+// keeps the single-valued ContainerKey field populated for callers that still read it
+// while Containers carries the whole list.
+func firstContainer(values []string) string {
 	for _, value := range values {
 		if trimmed := strings.TrimSpace(value); trimmed != "" {
 			return trimmed
@@ -1610,6 +1622,32 @@ func firstSpace(values []string) string {
 	}
 
 	return ""
+}
+
+// parseAttributeFilters reads the --attributes JSON object. Numbers are decoded as
+// json.Number, so an integer filter keeps its exact text until the store binds it as a
+// number. The object is validated here, so a malformed filter is reported as a usage error
+// before any request is made.
+func parseAttributeFilters(raw string) (map[string]any, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+
+	decoder := json.NewDecoder(strings.NewReader(trimmed))
+	decoder.UseNumber()
+	var attributes map[string]any
+	if err := decoder.Decode(&attributes); err != nil {
+		return nil, fmt.Errorf("--attributes must be a JSON object: %w", err)
+	}
+	if len(attributes) == 0 {
+		return nil, nil
+	}
+	if err := db.ValidateAttributeFilter(attributes); err != nil {
+		return nil, fmt.Errorf("--attributes: %w", err)
+	}
+
+	return attributes, nil
 }
 
 // optionalDepth turns the -1 sentinel of the depth flags into "unbounded".

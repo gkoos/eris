@@ -3,6 +3,7 @@ package indexerapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -31,16 +32,20 @@ func seedStatsIndex(t *testing.T, dbPath string) {
 
 	docs := []db.DocumentRecord{
 		{
-			ID: "p1", PageID: "p1", SourceID: "docs", Title: "Alpha", LocalPath: "p1.md", SpaceKey: "ENG",
-			SourceURL: "https://example.test/p1", LastModifiedAt: "2026-01-01T00:00:00Z",
+			ID: "p1", ExternalID: "p1", SourceID: "docs", Title: "Alpha", LocalPath: "p1.md", ContainerKey: "ENG",
+			SourceType: "confluence2md",
+			SourceURL:  "https://example.test/p1", LastModifiedAt: "2026-01-01T00:00:00Z",
 			CreatedByName: "Ada Lovelace", ModifiedByName: "Ada Lovelace",
-			Host: "a.test", Depth: 0, IsSeed: true, Attachments: 1, ContentHash: "h1",
+			Host: "a.test", Attachments: 1, ContentHash: "h1",
+			Attributes: map[string]any{db.AttrDepth: 0, db.AttrIsSeed: true},
 		},
 		{
-			ID: "p2", PageID: "p2", SourceID: "docs", Title: "Beta", LocalPath: "p2.md", SpaceKey: "OPS",
-			SourceURL: "https://example.test/p2", LastModifiedAt: "2026-01-02T00:00:00Z",
+			ID: "p2", ExternalID: "p2", SourceID: "docs", Title: "Beta", LocalPath: "p2.md", ContainerKey: "OPS",
+			SourceType: "confluence2md",
+			SourceURL:  "https://example.test/p2", LastModifiedAt: "2026-01-02T00:00:00Z",
 			CreatedByName: "Grace Hopper", ModifiedByName: "Ada Lovelace",
-			Host: "b.test", Depth: 1, ContentHash: "h2",
+			Host: "b.test", ContentHash: "h2",
+			Attributes: map[string]any{db.AttrDepth: 1},
 		},
 	}
 	for _, doc := range docs {
@@ -192,7 +197,16 @@ func TestStatsRefusesAFutureSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if _, err := database.ExecContext(ctx, "PRAGMA user_version = 5;"); err != nil {
+	// The current schema is read back after migrating, so the future version is always one
+	// past what this build writes and the test cannot collide with the next schema bump.
+	if err := db.Migrate(ctx, database); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	var current int
+	if err := database.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&current); err != nil {
+		t.Fatalf("read schema version: %v", err)
+	}
+	if _, err := database.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d;", current+1)); err != nil {
 		t.Fatalf("stamp schema version: %v", err)
 	}
 	if err := database.Close(); err != nil {
@@ -200,7 +214,7 @@ func TestStatsRefusesAFutureSchema(t *testing.T) {
 	}
 
 	_, err = Stats(ctx, dbPath)
-	want := "database schema 5 is newer than the schema this build writes (4); upgrade eris"
+	want := fmt.Sprintf("database schema %d is newer than the schema this build writes (%d); upgrade eris", current+1, current)
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)
 	}
@@ -240,7 +254,7 @@ func TestStatsRefusesAnUnversionedIndex(t *testing.T) {
 	}
 
 	_, err = Stats(ctx, dbPath)
-	want := "database schema 0 is not the schema this build writes (4); rebuild the index with: eris index <folder> --rebuild"
+	want := "database schema 0 is not the schema this build writes (5); rebuild the index with: eris index <folder> --rebuild"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)
 	}

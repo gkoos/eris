@@ -1,7 +1,7 @@
 {
   "command": "rebuild-publish",
   "dbPath": "/work/shared.db",
-  "schemaVersion": "1",
+  "schemaVersion": "2",
   "sources": [
     "team",
     "policy"

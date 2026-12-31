@@ -75,7 +75,7 @@ Follow the [installation guide](../users/installation.md), then [connect and ver
 
 For [client implementation guidance](../integrators/mcp-reference.md), see tool result decoding, per-call settings and safe text pagination.
 
-Each tool is registered under two names that behave identically: the prefixed `eris.search`, `eris.list_spaces`, `eris.list_sources`, `eris.stats`, `eris.facets`, `eris.get_document` and `eris.get_section`, and the bare `search`, `list_spaces`, `list_sources`, `stats`, `facets`, `get_document` and `get_section`. The `tool` field of a response echoes the name the client called. The sections below use the `eris.*` names.
+Each tool is registered under two names that behave identically: the prefixed `eris.search`, `eris.list_containers`, `eris.list_sources`, `eris.stats`, `eris.facets`, `eris.get_document` and `eris.get_section`, and the bare `search`, `list_containers`, `list_sources`, `stats`, `facets`, `get_document` and `get_section`. The `tool` field of a response echoes the name the client called. The sections below use the `eris.*` names.
 
 ### `eris.search`
 
@@ -96,12 +96,12 @@ Search the indexed content from a local SQLite DB. Results are excerpts (chunks)
 | `expand` | | Context expansion chunk count |
 | `group` | | `document` returns one result per page (page score, `chunkCount`); default chunk-level |
 | `maxPerPage` | | Cap chunks per document in the results; `0` (default) means unlimited |
-| `spaceKey` | | Filter by space key |
-| `pageId` | | Filter by page ID |
+| `containerKey` | | Filter by container key; the tool list_containers names them |
+| `externalId` | | Filter by the source\x27s own document id, such as a page id |
 | `parentId` | | Keep only the direct children of this page ID |
 | `fromDate` | | Lower bound `YYYY-MM-DD` |
 | `toDate` | | Upper bound `YYYY-MM-DD` |
-| `spaces` | | Filter by any of several space keys; wins over `spaceKey` |
+| `containers` | | Filter by any of these container keys; wins over `containerKey` |
 | `sources` | | Filter by any of several source ids; read them with `eris.list_sources` |
 | `host` | | Filter by crawled site host |
 | `author` | | Creator or last modifier name, case-insensitive |
@@ -111,7 +111,7 @@ Search the indexed content from a local SQLite DB. Results are excerpts (chunks)
 | `seedOnly` | | Only the pages the crawl started from |
 | `hasAttachments` | | Only pages that carry at least one attachment |
 | `updatedSince` | | Modified within an age (`30d`, `2w`, `12h`) or after an absolute date (`2026-01-01`) |
-| `facets` | | Count documents per bucket over the ranked candidate set (bounded by `candidateK`), before `topK`: `space`, `author`, `source` |
+| `facets` | | Count documents per bucket over the ranked candidate set (bounded by `candidateK`), before `topK`: `container`, `author`, `source` |
 | `embeddingProvider` | | Override the provider for this call: `bow-local` \| `openai` \| `openai-compatible` |
 | `embeddingModel` | | Override the embedding model |
 | `embeddingDim` | | Override the embedding dimension |
@@ -135,13 +135,13 @@ Response fields:
 | `count` | Number of results returned in this response |
 | `total` | Results available after ranking — `topK` caps it — and before `offset`/`limit`; in `group: "document"` mode it counts documents. It is not the number of matching documents when `topK` truncates: read `facets` for that |
 | `results` | Array of result objects with chunk text and score breakdown |
-| `facets` | Present only when `facets` was requested: `{ "space": {...}, "author": {...}, "source": {...} }` with document counts |
+| `facets` | Present only when `facets` was requested: `{ "container": {...}, "author": {...}, "source": {...} }` with document counts |
 
 Result objects carry `canonicalUrl` when the crawler recorded one, `revision` when the source reported one (a GitHub blob id, otherwise the page version, otherwise the modification time), `chunkCount` in `group: "document"` mode, and a `metadata` object with the document's crawler metadata (dates, version, parent, authors, link and attachment counts).
 
 Failures are returned as tool errors that keep the indexer's message and add the fix when the cause is actionable: an embedding mismatch names both identities, a missing or vector-less index names the rebuild command, and a disabled vector channel points at `ERIS_EMBEDDING_SKIP`. An index that another process holds locked past the busy timeout — typically an indexing run that is rewriting it — is reported as temporary, with advice to retry; every tool that reads the index does this. `mode: "lexical"` works without any embedding configuration.
 
-### `eris.list_spaces`
+### `eris.list_containers`
 
 List the Confluence space keys the index contains, so a client can scope a search without knowing the keys in advance.
 
@@ -149,7 +149,7 @@ List the Confluence space keys the index contains, so a client can scope a searc
 |---|---|---|
 | `dbPath` | | Override DB path. Falls back to `ERIS_DB`, then to `db.path` of the configuration file, then to `eris.db` in the current working directory. |
 
-Response fields: `schemaVersion`, `tool`, `dbPath`, `count`, and `spaces` — a sorted array of space key strings, empty when the index holds no spaces.
+Response fields: `schemaVersion`, `tool`, `dbPath`, `count`, and `containers` — a sorted array of container key strings, empty when the index holds no containers.
 
 ### `eris.list_sources`
 
@@ -181,7 +181,7 @@ Response fields: `schemaVersion`, `tool`, `dbPath`, and `stats`. The `stats` obj
 
 ### `eris.facets`
 
-Count the documents a query matches per space, author and source, without returning them. It takes the same arguments as `eris.search` and defaults `facets` to `["space", "author", "source"]`.
+Count the documents a query matches per container, author and source, without returning them. It takes the same arguments as `eris.search` and defaults `facets` to `["container", "author", "source"]`.
 
 Response fields: `schemaVersion`, `tool`, `dbPath`, `request`, `total` (matching documents), and `facets`; there are no result rows. The tool groups by page internally, so `total` counts documents even when a page has several matching chunks, and counts describe the ranked candidate set before `topK` — bounded by `candidateK`, not every document in the corpus.
 
@@ -196,7 +196,7 @@ Read a whole indexed document by the `documentId` of a search result: its full t
 | `maxChars` | | Most characters of text to return, `0`–`100000`, default `20000`. `0` returns only the metadata and the section list |
 | `offset` | | Character offset to start from, default `0`. Pass the previous call's `nextOffset` to read on |
 
-Response fields: `schemaVersion`, `tool`, `dbPath`, `document` (`documentId`, `pageId`, `title`, `sourceId`, `sourceType`, `spaceKey`, `localPath`, `sourceUrl`, `canonicalUrl`, `revision`, `metadata`, each optional one omitted when empty), `sections` (`index`, `breadcrumb`, `chars` for every section), `content`, `offset`, `totalChars`, and `nextOffset` only while text remains.
+Response fields: `schemaVersion`, `tool`, `dbPath`, `document` (`documentId`, `externalId`, `title`, `sourceId`, `sourceType`, `containerKey`, `localPath`, `sourceUrl`, `canonicalUrl`, `revision`, `metadata`, each optional one omitted when empty), `sections` (`index`, `breadcrumb`, `chars` for every section), `content`, `offset`, `totalChars`, and `nextOffset` only while text remains.
 
 ### `eris.get_section`
 
@@ -232,7 +232,7 @@ Three of them bound each other:
 
 Returned as a tool error: `group` set to anything but `document`; an invalid `depthMin`, `depthMax` or `embeddingDim` (including `null` or a non-integer); a negative `maxPerPage`, `depthMin`, `depthMax` or `embeddingDim`; `depthMin` greater than `depthMax`; an `updatedSince` that is neither an age (`30d`, `2w`, `12h`) nor a date; an unknown facet dimension (`unknown facet "x" (available: space, author, source)`).
 
-Not rejected: values are coerced where they can be. A number or boolean sent as a string is parsed when it parses — `limit: "5"` is 5, `alpha: "0.4"` is 0.4, `seedOnly: "true"` is true — and a list accepts a comma-separated string as well as an array (`spaces: "ENG,OPS"`). For other arguments, an unparseable value silently falls back to its default: `limit: "ten"` behaves like `limit: 0`, which inherits `topK`; `alpha: "high"` behaves like `0.70`; `seedOnly: "yes"` behaves like `false`.
+Not rejected: values are coerced where they can be. A number or boolean sent as a string is parsed when it parses — `limit: "5"` is 5, `alpha: "0.4"` is 0.4, `seedOnly: "true"` is true — and a list accepts a comma-separated string as well as an array (`containers: "ENG,OPS"`). For other arguments, an unparseable value silently falls back to its default: `limit: "ten"` behaves like `limit: 0`, which inherits `topK`; `alpha: "high"` behaves like `0.70`; `seedOnly: "yes"` behaves like `false`.
 
 For `depthMin`, `depthMax` and `embeddingDim`, integer strings such as `"5"` are accepted. Omit a depth bound to leave it open; `depthMax: 0` keeps only seed pages.
 
@@ -253,7 +253,7 @@ Counts are document counts over the ranked candidate set, taken before `topK` bu
 - A page counts once per bucket however many of its chunks matched.
 - `author` counts a page for its creator *and* for its last modifier, so the buckets can sum to more than `total`. That matches the `author` filter, which also matches either name.
 - A page whose metadata has no value for the dimension adds no bucket, so buckets can sum to less than `total`.
-- Only the dimensions asked for are counted; the `eris.facets` tool defaults to `space`, `author` and `source`.
+- Only the dimensions asked for are counted; the `eris.facets` tool defaults to `container`, `author` and `source`.
 - `topK` does not change the counts — it only changes how many rows come back. `candidateK` is what bounds them.
 
 ## Response reference
@@ -266,7 +266,7 @@ Each `results[]` entry is the indexer's `Result` object: see [Output Reference �
 
 | Field | When |
 |---|---|
-| `rank`, `chunkId`, `documentId`, `pageId`, `title`, `localPath`, `spaceKey`, `sourceId`, `sourceType`, `sourceUrl`, `chunkText`, `chunkIndex`, `lexicalScore`, `vectorScore`, `fusedScore`, `fusion` | always |
+| `rank`, `chunkId`, `documentId`, `externalId`, `title`, `localPath`, `containerKey`, `sourceId`, `sourceType`, `sourceUrl`, `chunkText`, `chunkIndex`, `lexicalScore`, `vectorScore`, `fusedScore`, `fusion` | always |
 | `canonicalUrl` | when the crawler recorded one; it is the link to open, never reconstructed from `sourceUrl` |
 | `revision` | when the source reported one: a GitHub blob id, otherwise the page version, otherwise the modification time |
 | `baseChunkText`, `contextStartIndex`, `contextEndIndex`, `contextChunkCount` | when `expand` widened the result |
@@ -281,9 +281,9 @@ An empty result set is `[]`, never `null`, so a client can iterate it without a 
 
 `request` shows what the server sent to the indexer, not the arguments as you typed them:
 
-- Keys are the indexer's Go field names — `Text`, `Mode`, `RRFK`, `TopK`, `Limit`, `Filters.SpaceKey` — not the MCP argument names.
+- Keys are the indexer's Go field names — `Text`, `Mode`, `RRFK`, `TopK`, `Limit`, `Filters.ContainerKey` — not the MCP argument names.
 - Embedding overrides are never echoed; the indexer tags them out of its request contract. Priors are excluded the same way, so configured priors do not appear in it.
-- `Filters` always carries `SpaceKey`, `PageID`, `FromDate`, `ToDate` and the internal `Candidate` limit. The metadata filters (`Spaces`, `ParentID`, `Host`, `Author`, `CreatedBy`, `ModifiedBy`, `DepthMin`, `DepthMax`, `SeedOnly`, `HasAttachments`, `UpdatedSince`) use `omitempty`, so an unused one is absent rather than empty.
+- `Filters` always carries `ContainerKey`, `ExternalID`, `FromDate`, `ToDate` and the internal `Candidate` limit. The metadata filters (`Containers`, `Attributes`, `ParentID`, `Host`, `Author`, `CreatedBy`, `ModifiedBy`, `DepthMin`, `DepthMax`, `SeedOnly`, `HasAttachments`, `UpdatedSince`) use `omitempty`, so an unused one is absent rather than empty.
 - Values are as sent: `Limit` reads `0` even though the effective page size is `topK`.
 - `Group`, `MaxPerPage` and `Facets` are omitted when unset, so a default call's echo has no trace of them.
 
@@ -322,8 +322,8 @@ The grouped match supplies both the document ID and the zero-based section index
       "source"
     ],
     "Filters": {
-      "SpaceKey": "",
-      "PageID": "",
+      "ContainerKey": "",
+      "ExternalID": "",
       "FromDate": "",
       "ToDate": "",
       "Sources": [
@@ -340,10 +340,10 @@ The grouped match supplies both the document ID and the zero-based section index
       "rank": 1,
       "chunkId": "team/deploy.txt:000000",
       "documentId": "team/deploy.txt",
-      "pageId": "deploy.txt",
+      "ExternalID": "deploy.txt",
       "title": "deploy",
       "localPath": "deploy.txt",
-      "spaceKey": "",
+      "ContainerKey": "",
       "sourceId": "team",
       "sourceType": "folder",
       "sourceUrl": "",
@@ -361,7 +361,7 @@ The grouped match supplies both the document ID and the zero-based section index
       }
     }
   ],
-  "schemaVersion": "1",
+  "schemaVersion": "2",
   "tool": "eris.search",
   "total": 1
 }
@@ -377,7 +377,7 @@ The section request reads the text using the identifiers from the search hit. No
   "dbPath": "./shared.db",
   "document": {
     "documentId": "team/deploy.txt",
-    "pageId": "deploy.txt",
+    "ExternalID": "deploy.txt",
     "title": "deploy",
     "sourceId": "team",
     "sourceType": "folder",
@@ -388,7 +388,7 @@ The section request reads the text using the identifiers from the search hit. No
     }
   },
   "offset": 0,
-  "schemaVersion": "1",
+  "schemaVersion": "2",
   "sectionIndex": 0,
   "tool": "eris.get_section",
   "totalChars": 38
@@ -405,7 +405,7 @@ A request with only `documentId` returns the full short document and its section
   "dbPath": "./shared.db",
   "document": {
     "documentId": "team/deploy.txt",
-    "pageId": "deploy.txt",
+    "ExternalID": "deploy.txt",
     "title": "deploy",
     "sourceId": "team",
     "sourceType": "folder",
@@ -416,7 +416,7 @@ A request with only `documentId` returns the full short document and its section
     }
   },
   "offset": 0,
-  "schemaVersion": "1",
+  "schemaVersion": "2",
   "sections": [
     {
       "index": 0,
@@ -454,13 +454,13 @@ With `query` set to `deployment` and no source filter, the matching set contains
     "Expand": 0,
     "Group": "document",
     "Facets": [
-      "space",
+      "container",
       "author",
       "source"
     ],
     "Filters": {
-      "SpaceKey": "",
-      "PageID": "",
+      "ContainerKey": "",
+      "ExternalID": "",
       "FromDate": "",
       "ToDate": "",
       "Candidate": 0
@@ -469,7 +469,7 @@ With `query` set to `deployment` and no source filter, the matching set contains
       "policy": 1.25
     }
   },
-  "schemaVersion": "1",
+  "schemaVersion": "2",
   "tool": "eris.facets",
   "total": 2
 }
@@ -482,7 +482,7 @@ The index contains one chunk and one offline embedding per document.
 ```json
 {
   "dbPath": "./shared.db",
-  "schemaVersion": "1",
+  "schemaVersion": "2",
   "stats": {
     "runs": 1,
     "documents": 2,
@@ -527,7 +527,7 @@ The index contains one chunk and one offline embedding per document.
 }
 ```
 
-**`eris.list_spaces`**
+**`eris.list_containers`**
 
 Neither local source supplies a space key, so the tool returns an empty array.
 
@@ -535,9 +535,9 @@ Neither local source supplies a space key, so the tool returns an empty array.
 {
   "count": 0,
   "dbPath": "./shared.db",
-  "schemaVersion": "1",
-  "spaces": [],
-  "tool": "eris.list_spaces"
+  "schemaVersion": "2",
+  "containers": [],
+  "tool": "eris.list_containers"
 }
 ```
 
@@ -549,7 +549,7 @@ The source inventory distinguishes the policy file from the team folder.
 {
   "count": 2,
   "dbPath": "./shared.db",
-  "schemaVersion": "1",
+  "schemaVersion": "2",
   "sources": [
     {
       "id": "policy",
@@ -575,7 +575,7 @@ The source inventory distinguishes the policy file from the team folder.
 - **Ranking priors come from the configuration file only.** Recency, authority, seed, depth and richness weighting, and per-source weights, are set in `config.yaml` and are not tool arguments; see gkoos/eris#59.
 - **No index build or refresh.** The server only reads. Building is `eris index <folder>`, and `stats.corpus.crawlCompletedAt` is the crawl timestamp *stored at index time* — it cannot see a later crawl. To tell whether the index is behind, compare it with the crawler's current `metadata.json` (`last_completed_crawl_completed_at`).
 - **stdio only.** There is no HTTP or SSE transport.
-- **`eris.list_spaces` returns keys only** — no titles, counts or hierarchy. Sources without spaces, such as a folder of plain files, contribute no keys.
+- **`eris.list_containers` returns keys only** — no titles, counts or hierarchy. Sources without spaces, such as a folder of plain files, contribute no keys.
 - **The caller owns the trust boundary.** `dbPath` opens any SQLite file the process can read, and `embeddingBaseURL` with `embeddingApiKeyEnv` can send a named environment variable's value to any host. Where the indexed content is untrusted, treat those two as privileged.
 
 ## Development
@@ -607,8 +607,8 @@ go test ./... -v
 
 The suite builds the server and drives it over stdio. Offline end-to-end tests build the indexer from this repository (`go build ./cmd/eris`), build an index from a temporary corpus with the default `bow-local` provider, and check:
 
-- the tool list, `eris.list_spaces`, and a search narrowed by space;
-- an index of plain files only: `list_spaces` returns an empty array and results carry an empty `spaceKey`;
+- the tool list, `eris.list_containers`, and a search narrowed by space;
+- an index of plain files only: `list_containers` returns an empty array and results carry an empty `containerKey`;
 - result shaping: `group: "document"` with `chunkCount`, `maxPerPage`, and `canonicalUrl`;
 - facet counts attached to a search payload;
 - `eris.stats`: size, stored embedding identity, metadata coverage and the crawl timestamp; then `eris.facets`, including the document total for a page with several matching chunks;
@@ -635,7 +635,7 @@ Release builds stamp the binary through `ldflags`; the version is reported in th
 ## Troubleshooting
 
 - **No results:** verify `ERIS_DB` points to a built index containing the `chunks_fts` and `embeddings` tables.
-- **No results although `stats` counts documents:** a filter is excluding everything — `spaceKey` is an exact match (read the keys with `eris.list_spaces`), `updatedSince` is relative to now, and `depthMin: 1` drops seed pages. Also compare `stats.corpus.crawlCompletedAt` with `stats.corpus.indexedAt`: a later completion means the indexing run read a moving corpus. Neither timestamp can see a crawl that happened *after* indexing, so compare them with the crawler's current `metadata.json` to judge staleness.
+- **No results although `stats` counts documents:** a filter is excluding everything — `containerKey` is an exact match (read the keys with `eris.list_containers`), `updatedSince` is relative to now, and `depthMin: 1` drops seed pages. Also compare `stats.corpus.crawlCompletedAt` with `stats.corpus.indexedAt`: a later completion means the indexing run read a moving corpus. Neither timestamp can see a crawl that happened *after* indexing, so compare them with the crawler's current `metadata.json` to judge staleness.
 - **`facets` missing from a search payload:** only `eris.facets` always returns the block. A search omits it unless the call passes `facets`.
 - **A facet bucket sum that disagrees with `total`:** both numbers can be right. Author buckets count a page once per writer — creator and last modifier — so they sum above `total`; and the counts come from at most `candidateK` hits per channel, so they can fall short of the real match count. Raise `candidateK` to widen the counts; `topK` only changes how many rows are returned.
 - **A filter or limit had no effect:** some arguments fall back to their defaults when they cannot be parsed. Invalid `depthMin`, `depthMax` and `embeddingDim` values return a tool error — see [Query semantics](#what-is-rejected-and-what-is-silently-defaulted).

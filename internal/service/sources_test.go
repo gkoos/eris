@@ -55,8 +55,8 @@ func TestSourcesWithTheSamePageKeyDoNotCollide(t *testing.T) {
 		if len(found.Results) != 1 || found.Results[0].DocumentID != wantDocument {
 			t.Fatalf("query %q returned %+v, want one result for %s", text, found.Results, wantDocument)
 		}
-		if found.Results[0].PageID != "1" {
-			t.Fatalf("page id = %q, want the source's own key 1", found.Results[0].PageID)
+		if found.Results[0].ExternalID != "1" {
+			t.Fatalf("page id = %q, want the source's own key 1", found.Results[0].ExternalID)
 		}
 	}
 }

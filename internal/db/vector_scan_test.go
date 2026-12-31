@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"reflect"
 	"testing"
 )
@@ -36,12 +37,13 @@ func TestSearchVectorHydratesEveryCandidateField(t *testing.T) {
 	database := newTestDatabase(t)
 
 	doc := DocumentRecord{
-		ID: "1", PageID: "page-1", Title: "Seed page", LocalPath: "1.md", SpaceKey: "OPS",
+		ID: "1", ExternalID: "page-1", Title: "Seed page", LocalPath: "1.md", ContainerKey: "OPS",
+		SourceType: "confluence2md", Revision: "7",
 		SourceURL: "https://example.test/1", CanonicalURL: "https://example.test/wiki/1",
-		Host: "a.test", LastModifiedAt: "2026-05-20T10:00:00Z", Depth: 0, IsSeed: true,
+		Host: "a.test", LastModifiedAt: "2026-05-20T10:00:00Z",
 		CreatedByName: "Ada Lovelace", ModifiedByName: "Grace Hopper",
-		LinkIn: 3, LinkOut: 2, Attachments: 2, Comments: 1,
-		CreatedAt: "2026-01-02T09:00:00Z", CrawledAt: "2026-05-21T08:00:00Z", Version: 7, ParentID: "page-0",
+		Attachments: 2, Comments: 1, CreatedAt: "2026-01-02T09:00:00Z", ParentID: "page-0",
+		Attributes:  map[string]any{AttrDepth: 0, AttrIsSeed: true, AttrLinksIn: 3, AttrLinksOut: 2, AttrCrawledAt: "2026-05-21T08:00:00Z"},
 		ContentHash: "h-1", MetadataHash: "m-1",
 	}
 	chunk := ChunkRecord{ID: "1:000000", ChunkIndex: 0, Text: "vector candidate text", ChunkHash: "c-1", Section: "Deployment"}
@@ -57,13 +59,19 @@ func TestSearchVectorHydratesEveryCandidateField(t *testing.T) {
 	}
 
 	want := Candidate{
-		ChunkID: "1:000000", DocumentID: "1", PageID: "page-1", Title: "Seed page",
-		LocalPath: "1.md", SpaceKey: "OPS", SourceURL: "https://example.test/1",
+		ChunkID: "1:000000", DocumentID: "1", ExternalID: "page-1", Title: "Seed page",
+		LocalPath: "1.md", ContainerKey: "OPS", SourceURL: "https://example.test/1",
 		LastModifiedAt: "2026-05-20T10:00:00Z", ChunkText: "vector candidate text",
 		ChunkIndex: 0, Host: "a.test", CanonicalURL: "https://example.test/wiki/1",
-		Depth: 0, IsSeed: true, CreatedByName: "Ada Lovelace", ModifiedByName: "Grace Hopper",
-		LinkIn: 3, Attachments: 2, Comments: 1,
-		CreatedAt: "2026-01-02T09:00:00Z", CrawledAt: "2026-05-21T08:00:00Z", Version: 7, ParentID: "page-0", LinkOut: 2,
+		CreatedByName: "Ada Lovelace", ModifiedByName: "Grace Hopper",
+		Attachments: 2, Comments: 1,
+		SourceID: "", SourceType: "confluence2md", Revision: "7",
+		CreatedAt: "2026-01-02T09:00:00Z", ParentID: "page-0",
+		// The stored object is decoded with numbers kept as json.Number.
+		Attributes: map[string]any{
+			AttrDepth: json.Number("0"), AttrIsSeed: true, AttrLinksIn: json.Number("3"),
+			AttrLinksOut: json.Number("2"), AttrCrawledAt: "2026-05-21T08:00:00Z",
+		},
 		Section:        "Deployment",
 		VectorScoreRaw: 1,
 	}
@@ -76,7 +84,7 @@ func TestSearchVectorKeepsTieBreakOrder(t *testing.T) {
 	database := newTestDatabase(t)
 
 	doc := DocumentRecord{
-		ID: "1", PageID: "1", Title: "Ties", LocalPath: "1.md", SpaceKey: "OPS",
+		ID: "1", ExternalID: "1", Title: "Ties", LocalPath: "1.md", ContainerKey: "OPS",
 		ContentHash: "h-1", MetadataHash: "m-1", Host: "a.test",
 	}
 	chunks := []ChunkRecord{
@@ -103,7 +111,7 @@ func TestSearchVectorSkipsUndecodableVectors(t *testing.T) {
 	database := newTestDatabase(t)
 
 	doc := DocumentRecord{
-		ID: "1", PageID: "1", Title: "Broken vector", LocalPath: "1.md", SpaceKey: "OPS",
+		ID: "1", ExternalID: "1", Title: "Broken vector", LocalPath: "1.md", ContainerKey: "OPS",
 		ContentHash: "h-1", MetadataHash: "m-1", Host: "a.test",
 	}
 	chunks := []ChunkRecord{

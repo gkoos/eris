@@ -12,9 +12,9 @@
     "Expand": 0,
     "Filters": {
       "Candidate": 0,
+      "ContainerKey": "",
+      "ExternalID": "",
       "FromDate": "",
-      "PageID": "",
-      "SpaceKey": "",
       "ToDate": ""
     },
     "Fusion": "weighted",
@@ -31,7 +31,9 @@
       "chunkId": "default/1001:000000",
       "chunkIndex": 0,
       "chunkText": "# Golden Apple Page\n\nThis page contains apple and banana examples for deterministic hybrid retrieval tests.",
+      "containerKey": "ENG",
       "documentId": "default/1001",
+      "externalId": "1001",
       "fusedScore": 1,
       "fusion": "weighted",
       "lexicalScore": 1,
@@ -39,7 +41,6 @@
       "metadata": {
         "lastModifiedAt": "2026-02-10T10:00:00Z"
       },
-      "pageId": "1001",
       "rank": 1,
       "revision": "2026-02-10T10:00:00Z",
       "section": "Golden Apple Page",
@@ -47,11 +48,10 @@
       "sourceId": "default",
       "sourceType": "confluence2md",
       "sourceUrl": "https://example.test/pages/1001",
-      "spaceKey": "ENG",
       "title": "Golden Apple Page",
       "vectorScore": 1
     }
   ],
-  "schemaVersion": "1",
+  "schemaVersion": "2",
   "total": "\u003ctotal\u003e"
 }

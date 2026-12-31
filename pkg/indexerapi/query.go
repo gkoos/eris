@@ -10,11 +10,23 @@ import (
 	"github.com/gkoos/eris/internal/query"
 )
 
-const OutputSchemaVersion = "1"
+// OutputSchemaVersion is the version of the JSON contract the query, stats, source state
+// and MCP payloads share. It is "2" since the document contract normalized: documents carry
+// externalId, containerKey and revision, common metadata under metadata and connector
+// attributes under metadata.attributes, and the filter, facet and list vocabulary names
+// containers rather than spaces.
+const OutputSchemaVersion = "2"
 
 // ErrBusy is returned (wrapped) when another process holds the index locked past
 // the busy timeout; callers can test for it with errors.Is and retry.
 var ErrBusy = db.ErrBusy
+
+// ValidateAttributes refuses an attribute filter this build cannot evaluate, so a caller
+// reports a bad filter before making a request. The query pipeline runs the same check
+// again before any provider call.
+func ValidateAttributes(attributes map[string]any) error {
+	return db.ValidateAttributeFilter(attributes)
+}
 
 type QueryRequest = query.Request
 type QueryResult = query.Result

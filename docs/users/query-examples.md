@@ -143,13 +143,13 @@ Compare `fusion=...`, top result order, and top-gap in explain output.
 By space key:
 
 ```sh
-eris query --db ./output/eris.db --q "secrets" --space SRE
+eris query --db ./output/eris.db --q "secrets" --container SRE
 ```
 
 By page ID:
 
 ```sh
-eris query --db ./output/eris.db --q "token" --page-id 123456
+eris query --db ./output/eris.db --q "token" --external-id 123456
 ```
 
 By date range:
@@ -207,7 +207,7 @@ See which spaces and people a search actually touches before paging through it:
 
 ```sh
 eris query --db ./output/eris.db --q "rotate secrets" \
-  --facets space,author --top-k 5 --json
+  --facets container,author --top-k 5 --json
 ```
 
 The following excerpt shows the `facets` field in a JSON object.
@@ -215,7 +215,7 @@ The following excerpt shows the `facets` field in a JSON object.
 ```json
 {
   "facets": {
-    "space": {"SRE": 4, "OPS": 1},
+    "container": {"SRE": 4, "OPS": 1},
     "author": {"Ada Lovelace": 3, "Grace Hopper": 2}
   }
 }
@@ -334,7 +334,7 @@ eris query --db ./eris.db --q "design" --updated-since 2w --json
 
 ```sh
 eris query --db ./eris.db --q "release notes" --host docs.example.com
-eris query --db ./eris.db --q "release notes" --space OPS --space ENG
+eris query --db ./eris.db --q "release notes" --container OPS --container ENG
 ```
 
 ## Combine filters with retrieval modes

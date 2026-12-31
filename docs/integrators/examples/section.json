@@ -1,11 +1,11 @@
 {
   "command": "document",
   "dbPath": "./shared.db",
-  "schemaVersion": "1",
+  "schemaVersion": "2",
   "section": {
     "document": {
       "documentId": "team/deploy.txt",
-      "pageId": "deploy.txt",
+      "externalId": "deploy.txt",
       "title": "deploy",
       "sourceId": "team",
       "sourceType": "folder",

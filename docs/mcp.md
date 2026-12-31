@@ -13,7 +13,7 @@
 - <a id="codex-cli"></a>[Codex CLI](reference/mcp.md#codex-cli)
 - <a id="tools"></a>[Tools](reference/mcp.md#tools)
 - <a id="erissearch"></a>[`eris.search`](reference/mcp.md#erissearch)
-- <a id="erislist_spaces"></a>[`eris.list_spaces`](reference/mcp.md#erislist_spaces)
+- <a id="erislist_containers"></a>[`eris.list_containers`](reference/mcp.md#erislist_containers)
 - <a id="erislist_sources"></a>[`eris.list_sources`](reference/mcp.md#erislist_sources)
 - <a id="erisstats"></a>[`eris.stats`](reference/mcp.md#erisstats)
 - <a id="erisfacets"></a>[`eris.facets`](reference/mcp.md#erisfacets)

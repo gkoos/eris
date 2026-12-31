@@ -18,6 +18,12 @@ Start with the smallest test that demonstrates the behaviour. Run the complete s
 
 The [Taskfile](../../Taskfile.yml) and [CI workflow](../../.github/workflows/ci.yml) run different checks. CI runs the race detector and golangci-lint. The local coverage threshold is not currently a CI gate.
 
+## Check documentation
+
+Run `go test ./docs ./internal/cli ./cmd/eris-mcp -run 'Test(Documentation|CLIReference|DocumentedFirstSearch|DocumentedFlags|MCPReference)$'` from the repository root. The normal CI test run includes these checks.
+
+The tests check local links and simple heading anchors, JSON blocks, CLI reference tables and facets, command flags, and MCP tool and search argument coverage. They run the README search against a temporary local note. Keep that command block to one plain Eris invocation per line. Review remote examples against the connector fixtures before release.
+
 ## Choose tests by failure mode
 
 | Change | Command | Check |

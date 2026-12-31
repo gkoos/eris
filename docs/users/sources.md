@@ -13,6 +13,19 @@ A source ID identifies a collection across runs. Keep it stable so filters and d
 | `confluence` | `seeds` | Confluence Cloud pages discovered from seed URLs |
 | `jira` | `url`, `jql` | Jira Cloud issues the JQL query selects |
 
+## Compare sources
+
+All sources support text search and source filtering. The table describes a normal refresh with unchanged indexing settings. A source-wide failure prevents publication. See [failure handling](../integrators/failure-semantics.md) for exceptions and retries.
+
+| Source | Access | Metadata and filters | Attachments | Refresh and item failures |
+| --- | --- | --- | --- | --- |
+| File | Local read | Filename, modification time | File itself | Checks the file. A missing file fails the run. |
+| Folder | Local read | Relative path, modification time | Supported files in the tree | Scans for changes and deletions. Unreadable items can retain old text. |
+| Export | Local read | Manifest, space, authors, reported crawl fields | Counts where supplied | Checks listed pages. A missing page fails validation. Unreadable text can be retained. |
+| GitHub | Public or token | Path, blob revision | Supported repository files | Compares commits and blobs. An isolated blob failure removes the item and allows retry. |
+| Confluence | Account and token | Space, page, authors, crawl fields | Counts where available | Recrawls seeds. Failed pages can drop out. Incomplete discovery protects unseen pages. |
+| Jira | Account and token | Project, issue ID, [issue attributes](../reference/metadata.md#connector-attributes) | Counts only | Relists JQL results. Failed issues drop out and are retried on refresh. |
+
 ## Files and folders
 
 ```sh
@@ -74,14 +87,37 @@ sources:
     jql: project = ENG
 ```
 
-The `url` is the Jira Cloud site itself, not an API path. `jql` is sent to Jira as written: no status restriction, date limit or rewriting is added, so one query can cover several projects or any status or label selection. Without YAML, write `--source 'engineering-jira:jira=https://company.atlassian.net|project = ENG'`, quoting the whole value because the query contains spaces. The first `|` separates the site URL from the query. Save the YAML as `jira.yaml` and run `eris index --config jira.yaml --progress`.
+Save the file as `jira.yaml`. Use the site root for `url`. Eris sends the JQL as written, without adding a status or date restriction. Check the selection in Jira with the indexing account first.
 
-One issue is one document, including its description and its visible comments; attachment contents are never downloaded. Each issue's key and summary become the title, its project key the container, and its update time the document revision. The issue type, status, resolution, priority, components and labels appear in the document text and as attributes; the assignee, reporter, status category and resolution date are attributes only. Filter on them exactly, for example `eris query --q 'authentication' --source engineering-jira --container ENG --attributes '{"issueType":"Bug","statusCategory":"done"}'`.
+```sh
+eris index --config jira.yaml --progress
+eris stats --config jira.yaml --source engineering-jira --json
+eris query --config jira.yaml --q authentication --source engineering-jira --container ENG --json
+```
 
-Every sync lists the whole JQL selection again and lets the existing content and metadata checks decide what to rewrite, so an empty query result removes the previously indexed issues of that source. An issue that fails on its own (its comments cannot be read, or its body is not a valid Atlassian Document Format document) is removed from the index and retried on the next sync, while a failed listing, rejected credentials or exhausted server errors fail the run and prune nothing. The Jira credentials decide which issues are visible on each sync; queries do not enforce Jira permissions. See [failure behaviour](../integrators/failure-semantics.md).
+Replace `authentication` with a term from a known issue. Each document includes the key, summary, description and visible comments. Eris records the attachment count without downloading attachment contents. The project key becomes `containerKey` and the update time becomes `revision`.
+
+Use a returned `documentId` in place of `engineering-jira/10042`. The numeric ID differs from the visible issue key. The second command selects completed bugs using exact, case-sensitive values.
+
+```sh
+eris document --config jira.yaml --id engineering-jira/10042
+eris query --config jira.yaml --q authentication --attributes '{"issueType":"Bug","statusCategory":"done"}' --json
+```
+
+Search issue type, status, resolution, priority, components and labels as text. Assignee, reporter, status category and resolution date are metadata only. [Exact filters](../reference/metadata.md#connector-attributes) accept scalar values. For label or component membership use JQL.
+
+After an issue changes, run `eris index --config jira.yaml --only engineering-jira` and repeat the search. Inspect the stored revision and source statistics. For a one-off index without YAML, use a separate database. Quote the entire source because the first pipe separates the site from JQL.
+
+```sh
+eris index --source 'engineering-jira:jira=https://company.atlassian.net|project = ENG' --db ./jira-demo.db
+```
+
+**A successful empty selection removes all previous issues for that source.** Each sync lists the whole JQL selection and compares content and metadata. A failed listing, rejected credentials or exhausted server retries abort the run without pruning. If one issue has unreadable comments or an invalid Atlassian Document Format body, Eris removes that issue and retries it on the next sync.
+
+The indexing account determines which issues are visible on each sync. Queries do not enforce Jira permissions. See [Jira troubleshooting](troubleshooting.md#jira-cloud-problems) and [failure behaviour](../integrators/failure-semantics.md).
 
 ## Combine collections
 
-Use the [shared configuration example](configuration.md) to put multiple sources in one index. Anyone able to read that database can read the indexed text. Keep separate databases for audiences with different access rights.
+Use the [shared configuration example](configuration.md) or [search four sources together](query-examples.md#search-across-sources). Anyone able to read that database can read the indexed text. Keep separate databases for audiences with different access rights.
 
 [Next: choose the scope of an update](indexing.md)

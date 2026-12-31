@@ -10,7 +10,7 @@ Start with [installation](users/installation.md) and the [offline tutorial](user
 
 | Task | Guide | Details |
 | --- | --- | --- |
-| Pick inputs | [Five source types](users/sources.md) | [Document formats and limits](reference/supported-formats.md) |
+| Pick inputs | [Compare six source types](users/sources.md#compare-sources) · [Jira Cloud](users/sources.md#jira-cloud) | [Document formats and limits](reference/supported-formats.md) |
 | Set defaults | [Configuration](users/configuration.md) | [Annotated YAML](../config.example.yaml) |
 | Refresh one source or the whole index | [Indexing](users/indexing.md) | [CLI options](reference/cli.md) |
 | Find a passage and read it | [Querying](users/querying.md) | [Examples](users/query-examples.md) · [Metadata](reference/metadata.md) |

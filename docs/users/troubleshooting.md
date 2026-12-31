@@ -27,6 +27,17 @@ If lexical search works, check filters and embedding settings before rebuilding.
 | Schema mismatch | Use compatible binaries. Back up first and rebuild an older index with all original sources. If the index is newer than the reader, upgrade the reader. |
 | Stale index after a successful write | Wait for the crawler to finish and check system clocks. Refresh again and inspect the [stored timestamps](operations.md#schedule-a-refresh). |
 
+## Jira Cloud problems
+
+Use the [Jira example](sources.md#jira-cloud) with the same configuration and account throughout.
+
+| Symptom | Check and recovery |
+| --- | --- |
+| Authentication or site error | Check the site root, account email, token and [authentication mode](../integrators/credentials.md). A fixed `JIRA_CLOUD_ID` cannot cover multiple Jira sites in auto or scoped mode. |
+| Invalid JQL or failed listing | Run the exact JQL in Jira as the indexing account. Correct syntax and project access. A failed listing leaves the previous index intact. |
+| Issues disappeared | A successful empty selection removes all issues for that source. Check visibility and JQL before retrying. Inspect `eris stats --config jira.yaml --source engineering-jira --json` for the committed attempt and failures. Repair isolated comment or body failures and refresh. |
+| Issue visible but filter returns nothing | Check the database and remove filters. Inspect the returned attributes. Match priority by name and status category by key. Select labels and components in JQL. |
+
 ## Search and MCP problems
 
 | Symptom | Check and recovery |

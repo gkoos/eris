@@ -1,6 +1,6 @@
 # Eris
 
-Search local files, GitHub repositories and Confluence pages from your terminal, a Go application or an AI assistant. Eris builds a SQLite index on your machine. You can index and search local documents offline without an API key or a model download.
+Search local files, GitHub repositories, Confluence pages and Jira Cloud issues from your terminal, a Go application or an AI assistant. Eris builds a SQLite index on your machine. You can index and search local documents offline without an API key or a model download.
 
 [![CI](https://github.com/gkoos/eris/actions/workflows/ci.yml/badge.svg)](https://github.com/gkoos/eris/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/gkoos/eris)](https://github.com/gkoos/eris/releases)
@@ -45,7 +45,8 @@ The search should find the smoke test instruction. The statistics should show on
 flowchart LR
     files[Files and folders] --> index[eris index]
     archive[confluence2md exports] --> index
-    github[GitHub branches] --> index
+    github[GitHub branches and commits] --> index
+    jira[Jira Cloud JQL] --> index
     wiki[Confluence Cloud] --> index
     index --> db[(Local SQLite index)]
     db --> search[Retrieval]
@@ -55,11 +56,11 @@ flowchart LR
     mcp --> client[AI assistant]
 ```
 
-A **source** is a file, folder, export, repository branch or set of Confluence seed pages. Eris extracts text from each **document** and splits it into searchable passages called **chunks**. A search returns matching chunks by default. Use `--group document` to see one match per document.
+A **source** is a file, folder, export, GitHub branch or commit, set of Confluence seed pages or Jira query. Eris extracts text from each **document** and splits it into searchable passages called **chunks**. A search returns matching chunks by default. Use `--group document` to see one match per document.
 
 ## Choose your sources
 
-Give each source a stable ID. These examples use separate databases so you can try them independently. Substitute your own paths, repository or page URL.
+Give each source a stable ID. These examples use separate databases so you can try them independently. Substitute your own paths, repository, site, page URL or project key.
 
 | Source type | Example |
 | --- | --- |
@@ -68,8 +69,9 @@ Give each source a stable ID. These examples use separate databases so you can t
 | [confluence2md](https://github.com/gkoos/confluence2md) export with `metadata.json` | `eris index --source archive:confluence2md=./output --db ./archive.db` |
 | GitHub branch | `eris index --source docs:github=acme/handbook@main --db ./repo.db` (or `@<commit sha>` to pin one commit) |
 | Confluence Cloud | `eris index --source wiki:confluence=https://acme.atlassian.net/wiki/spaces/DOCS/pages/123/Page --db ./wiki.db` |
+| Jira Cloud | `eris index --source 'eng:jira=https://acme.atlassian.net\|project = ENG' --db ./jira.db` |
 
-For remote sources, see [GitHub authentication](docs/users/sources.md#github) and [Confluence authentication](docs/users/sources.md#direct-confluence-cloud-crawl). For local documents, check the [supported formats and extraction limits](docs/reference/supported-formats.md).
+For remote sources, see [Jira authentication and JQL](docs/users/sources.md#jira-cloud), [GitHub authentication](docs/users/sources.md#github) and [Confluence authentication](docs/users/sources.md#direct-confluence-cloud-crawl). For local documents, check the [supported formats and extraction limits](docs/reference/supported-formats.md).
 
 To search across sources, include them in the same index command. For example, if you also have a Confluence export in `./output`, run the following.
 

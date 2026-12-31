@@ -54,17 +54,23 @@ zero, so `--depth-min 0` and `--depth-max N` match only pages that report a dept
 `container_key`, `external_id`, `last_modified_at`, `host` and the two author columns
 (case-insensitive); no index is created for an individual attribute.
 
-The crawl attributes are `depth`, `isSeed`, `linksIn`, `linksOut` and `crawledAt`, the
-same keys in both crawl modes, so a direct crawl and an export of the same page store the
-same values. A direct crawl always knows all five except a crawl time; an export stores
-only what its manifest reported.
+### Connector attributes
 
-A Jira issue stores its own standard attributes instead: `issueKey`, `issueType`, `status`,
-`statusCategory`, `priority`, `resolution`, `resolvedAt`, `assignee`, `reporter`, `labels`
-and `components`. Labels and components are stored as arrays, sorted so a change of the
-server's ordering alone is not a change. None of them is a crawl attribute: the crawl
-filters, priors and coverage counts read only `confluence` and `confluence2md` documents,
-while `--attributes` filters any document by any stored attribute.
+Read these values under `metadata.attributes`. Use the same keys in the CLI `--attributes` JSON object, MCP `attributes` or Go `Filters.Attributes`. Every supplied key must match. Missing values fail the filter. See [example results](../integrators/json-contracts.md#remote-result-examples).
+
+| Source | Keys | JSON type and examples | Exact filter |
+| --- | --- | --- | --- |
+| Confluence and exports | `depth`, `linksIn`, `linksOut` | Number, e.g. `0` | Yes |
+| Confluence and exports | `isSeed` | Boolean, e.g. `false` | Yes |
+| Confluence and exports | `crawledAt` | Timestamp string, e.g. `"2026-12-01T09:00:00Z"` | Yes |
+| Jira | `issueKey`, `issueType` | Strings, e.g. `"ENG-42"`, `"Bug"` | Yes |
+| Jira | `status`, `statusCategory` | Status name and category key, e.g. `"Closed"`, `"done"` | Yes |
+| Jira | `priority`, `resolution` | Name strings, e.g. `"High"`, `"Fixed"` | Yes |
+| Jira | `resolvedAt` | Timestamp string, e.g. `"2026-12-01T09:00:00Z"` | Yes |
+| Jira | `assignee`, `reporter` | Display name strings, e.g. `"Alex Smith"` | Yes |
+| Jira | `labels`, `components` | Sorted arrays of strings, e.g. `["api","web"]` | No. Search the text or select issues with JQL. |
+
+Files, folders and GitHub have no standard connector attributes. Direct crawls always report depth, seed status and link counts, including zero or false. Crawl time and export fields can be absent. Only Confluence and exports contribute to crawl filters, priors and coverage.
 
 The [source_state table](../contributors/storage.md#data-model) holds the latest committed result of each source, including crawl timestamps when present. Eris derives the corpus summary at read time.
 
@@ -74,8 +80,7 @@ unchanged, so a caller that wants the page the crawler considered authoritative 
 has to reconstruct it.
 
 The other stored values come back in each result's `metadata` object, with the connector
-attributes under `metadata.attributes`. Empty values are omitted, because the index cannot
-tell "not reported" from a reported zero; see the
+attributes under `metadata.attributes`. Common metadata fields omit zero values. Connector attributes preserve explicit zero and false values. See the
 [output reference](output.md#document-metadata).
 
 ### Freshness and coverage
@@ -187,7 +192,7 @@ GitHub or depth-less export document therefore never matches a depth bound, wher
 to count as depth 0. This is a change from earlier versions and is listed in the
 [compatibility reference](compatibility.md).
 
-**Exact attribute filtering.** `--attributes '{"statusCategory":"done","priority":1}'`
+**Exact attribute filtering.** `--attributes '{"statusCategory":"done","priority":"High"}'`
 keeps documents whose `metadata.attributes` match every supplied key. Keys are top-level,
 literal and case-sensitive; values are strings, numbers or booleans, compared as the JSON
 type they are: `true`, `1` and `"1"` never match each other, while `1` and `1.0` are the

@@ -97,6 +97,8 @@ For an intentional empty prefix, pass `indexerapi.EmbeddingOptions{QueryPrefix: 
 
 Set filters on the returned request, for example `req.Filters.ContainerKey = "DOCS"`. Use `Mode`, `Fusion`, `Alpha`, `RRFK`, `CandidateK` and `TopK` for ranking. Use `Group`, `MaxPerPage`, `Offset`, `Limit`, `Expand` and `Facets` to shape the response. See [query behaviour](../users/querying.md).
 
+For a caller-supplied attribute filter, call `indexerapi.ValidateAttributes(req.Filters.Attributes)` before querying. It returns an error for unsupported values. Use [scalar values with the stored type](../reference/metadata.md#connector-attributes), for example `map[string]any{"priority": "High"}`.
+
 ## Public reads
 
 Every call below takes `context.Context` and a database path first, followed by the arguments shown. Each returns the indicated value and an error.

@@ -2,7 +2,7 @@
 
 [Documentation](../README.md#integrators) · [Integration overview](overview.md)
 
-Separate acquisition from retrieval. A writer may need both a remote source token and an embedding key. A reader using the same hosted model may need the embedding key. Reading indexed text does not require the original GitHub or Confluence credentials.
+Separate acquisition from retrieval. A writer may need both a remote source token and an embedding key. A reader using the same hosted model may need the embedding key. Reading indexed text does not require the original GitHub, Confluence or Jira credentials.
 
 | Operation | Supply to this process | Where data goes |
 | --- | --- | --- |

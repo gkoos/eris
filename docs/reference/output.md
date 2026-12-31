@@ -284,20 +284,20 @@ Result object fields:
 ### Document metadata
 
 The `metadata` object carries the document's common metadata and its connector
-attributes. Every field is omitted at its zero value, so an absent field means "none, or
-not reported", never "zero". A document with only attributes reported still carries the
-object; a document with nothing reported omits it.
+attributes. Common metadata fields omit zero values. Treat missing counts as unknown.
+Connector attributes preserve reported values such as `depth: 0` and `isSeed: false`.
+A document with only attributes still carries the object. A document with no metadata omits it.
 
-- `lastModifiedAt`, `createdAt`: timestamps as the crawler wrote them
-- `parentId`: the page id of the parent page
-- `host`: the crawled site
+- `lastModifiedAt`, `createdAt`: source timestamps when available
+- `parentId`: the ID of the parent page or issue
+- `host`: the source site
 - `createdBy`, `modifiedBy`: creator and last modifier
 - `attachments`, `comments`: counts
 - optional `attributes`: a JSON object of connector-owned values. The Confluence
   connectors store `depth` (crawl depth, a reported `0` is a seed page), `isSeed`
   (reported as a boolean), `linksIn` and `linksOut` (counts), and `crawledAt` (the crawl
   timestamp). A value the connector did not report is absent rather than zero. The object
-  is also what `--attributes` filters on.
+  also holds Jira fields such as `issueKey` and `priority`. See [connector attributes](metadata.md#connector-attributes) for supported types and exact filters.
 
 ## Explain Output (`query --explain`)
 

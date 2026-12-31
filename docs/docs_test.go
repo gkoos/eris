@@ -20,7 +20,7 @@ func TestDocumentation(t *testing.T) {
 		}
 		paths = append(paths, files...)
 	}
-	link := regexp.MustCompile("\\]\\(([^) :]+)\\)")
+	link := regexp.MustCompile(`\]\(([^) :]+)\)`)
 	jsonBlock := regexp.MustCompile("(?s)```json\n(.*?)\n```")
 	for _, path := range paths {
 		data, err := os.ReadFile(path)

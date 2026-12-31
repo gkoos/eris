@@ -51,7 +51,7 @@ func TestDocumentedFlags(t *testing.T) {
 	}
 	app := newTestApp(t)
 	registered := map[string]bool{}
-	usageFlag := regexp.MustCompile("(?m)^  -([a-z][a-z0-9-]*)\\b")
+	usageFlag := regexp.MustCompile(`(?m)^  -([a-z][a-z0-9-]*)\b`)
 	for _, command := range []string{"index", "query", "stats", "document"} {
 		usage := captureStderr(t, func() {
 			app.Run([]string{command, "--help"})

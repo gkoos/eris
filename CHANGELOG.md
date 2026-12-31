@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.15.0](https://github.com/gkoos/eris/compare/v1.14.0...v1.15.0) (2026-12-31)
+
+
+### Features
+
+* **jira:** add the Jira Cloud source ([#126](https://github.com/gkoos/eris/issues/126)) ([b21de5c](https://github.com/gkoos/eris/commit/b21de5cd512ab5d964d80644784970047bb560e4))
+
 ## [1.14.0](https://github.com/gkoos/eris/compare/v1.13.1...v1.14.0) (2026-12-31)
 
 

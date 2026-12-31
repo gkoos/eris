@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.15.1](https://github.com/gkoos/eris/compare/v1.15.0...v1.15.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* correct CLI and MCP attribute examples and align Eris documentation ([#128](https://github.com/gkoos/eris/issues/128)) ([8db0413](https://github.com/gkoos/eris/commit/8db04133c35ec2f5c78d7e98329dd71204a689be))
+
 ## [1.15.0](https://github.com/gkoos/eris/compare/v1.14.0...v1.15.0) (2026-12-31)
 
 

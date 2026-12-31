@@ -112,7 +112,7 @@ func (a *App) runIndex(args []string) int {
 	progress := fs.Bool("progress", false, "Write one JSON progress event per line to stderr while indexing")
 	skipEmbeddings := fs.Bool("skip-embeddings", false, "Store no embeddings and leave the vector channel empty")
 	var sourceSpecs, onlyIDs stringListFlag
-	fs.Var(&sourceSpecs, "source", "Source to index as id=path, id:type=path (type file, folder or confluence2md, detected when omitted for a new source), id:github=owner/name@branch or id:github=owner/name@<commit sha> to pin one commit, or id:confluence=<seed URL> (repeat with the same id for more seeds); repeatable. Replaces the folder argument and the sources in the configuration file")
+	fs.Var(&sourceSpecs, "source", "Source to index as id=path, id:type=path (type file, folder or confluence2md, detected when omitted for a new source), id:github=owner/name@branch or id:github=owner/name@<commit sha> to pin one commit, id:confluence=<seed URL> (repeat with the same id for more seeds), or id:jira=<site URL>|<JQL> (quote the whole value); repeatable. Replaces the folder argument and the sources in the configuration file")
 	fs.Var(&onlyIDs, "only", "Refresh only the configured source with this id; repeatable. Implies --scoped, and an id the configuration does not list is an error")
 	attemptID := fs.String("attempt-id", "", "Caller's id for this attempt, stored with each source's committed result (defaults to the run id)")
 	removeSource := fs.String("remove-source", "", "Remove every document of one source id from the index and exit; needs --db or db.path")
@@ -1120,7 +1120,8 @@ func reindexHint(sources []indexer.Source, dbPath, configPath string) string {
 
 // sourceSpecs renders one source the way the --source flag takes it, so a hint repeats the
 // source exactly: a github source carries a repository with its branch or commit instead of
-// a folder, and a confluence source repeats the flag once per seed.
+// a folder, a confluence source repeats the flag once per seed, and a jira source carries
+// its site URL and JQL.
 func sourceSpecs(source indexer.Source) []string {
 	switch source.Type {
 	case indexer.TypeGitHub:
@@ -1136,6 +1137,8 @@ func sourceSpecs(source indexer.Source) []string {
 			specs = append(specs, source.ID+":"+indexer.TypeConfluence+"="+seed)
 		}
 		return specs
+	case indexer.TypeJira:
+		return []string{source.ID + ":" + indexer.TypeJira + "=" + source.URL + "|" + source.JQL}
 	default:
 		return []string{source.ID + "=" + source.Folder}
 	}
@@ -1152,7 +1155,7 @@ func indexHint(sources []indexer.Source, dbPath, configPath string, scoped bool)
 
 	hint := reindexHint(nil, dbPath, configPath)
 
-	return strings.Replace(hint, "<folder>", "--source <confluence-id>=<folder>", 1) + " --scoped"
+	return strings.Replace(hint, "<folder>", "--source <source-id>=<value>", 1) + " --scoped"
 }
 
 // resolveIndexSources picks what to index: --source flags, then a folder argument, then
@@ -1267,6 +1270,7 @@ func indexerSource(source config.Source) indexer.Source {
 	return indexer.Source{
 		ID: source.ID, Type: source.Type, Folder: source.Path,
 		Repository: source.Repository, Branch: source.Branch, Commit: source.Commit, Seeds: source.Seeds,
+		URL: source.URL, JQL: source.JQL,
 	}
 }
 
@@ -1588,6 +1592,12 @@ func (a *App) printUsage(out *os.File) {
 	_, _ = fmt.Fprintln(out, "  eris index --source docs:github=owner/name@<40-character commit sha> --db index.db   # pinned")
 	_, _ = fmt.Fprintln(out, "  The token, when one is needed, is read from GITHUB_TOKEN. ERIS_GITHUB_API_URL points")
 	_, _ = fmt.Fprintln(out, "  the client at a GitHub Enterprise host.")
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintln(out, "A Jira Cloud source indexes the issues a JQL query selects, one document per issue:")
+	_, _ = fmt.Fprintln(out, "  eris index --source 'eng:jira=https://company.atlassian.net|project = ENG' --db index.db")
+	_, _ = fmt.Fprintln(out, "  The JQL is sent as written. Credentials come from JIRA_USERNAME and JIRA_TOKEN, and")
+	_, _ = fmt.Fprintln(out, "  JIRA_AUTH_MODE picks auto (default), classic or scoped; JIRA_CLOUD_ID overrides the")
+	_, _ = fmt.Fprintln(out, "  cloud ID that scoped mode resolves from the site.")
 	_, _ = fmt.Fprintln(out)
 	_, _ = fmt.Fprintln(out, "Embedding flags, accepted by index and query:")
 	_, _ = fmt.Fprintln(out, "  --embedding <id>             provider id, or \"list\" to enumerate providers")

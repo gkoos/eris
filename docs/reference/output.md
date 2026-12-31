@@ -263,7 +263,7 @@ Result object fields:
 - `localPath`
 - optional `containerKey`: the document's container, such as a Confluence space key
 - `sourceId`: the source the page came from; `documentId` is this id and the page key joined with a slash
-- `sourceType`: the type of that source: `file`, `folder`, `confluence2md`, `confluence` or `github`. A local document's `localPath` is its path below the source folder (a `file` source's is the file name); a remote document has an empty `localPath` and carries `sourceUrl` instead
+- `sourceType`: the type of that source: `file`, `folder`, `confluence2md`, `confluence`, `github` or `jira`. A local document's `localPath` is its path below the source folder (a `file` source's is the file name); a remote document has an empty `localPath` and carries `sourceUrl` instead
 - `sourceUrl`
 - optional `canonicalUrl` when the crawler recorded one; it is the link to open and is never reconstructed from `sourceUrl`
 - optional `revision`: the source-native revision the document was indexed at — a GitHub blob id, otherwise the page version, otherwise the modification time; absent when the source reported none

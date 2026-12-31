@@ -29,7 +29,10 @@ db:
 # never from this file. A confluence
 # source crawls the Confluence API directly from one or more seed pages; its credentials are
 # read from CONFLUENCE_USERNAME and CONFLUENCE_TOKEN (and CONFLUENCE_AUTH_MODE /
-# CONFLUENCE_CLOUD_ID when set), never from this file. Document ids are prefixed with the
+# CONFLUENCE_CLOUD_ID when set), never from this file. A jira source indexes the Jira Cloud
+# issues one JQL query selects, one document per issue; its credentials are read from
+# JIRA_USERNAME and JIRA_TOKEN (and JIRA_AUTH_MODE / JIRA_CLOUD_ID when set), never from
+# this file. Document ids are prefixed with the
 # source id, so two sources can hold pages with the same key. A folder argument or --source
 # flags replace this list for one run.
 # sources:
@@ -54,6 +57,10 @@ db:
 #     seeds:
 #       - https://acme.atlassian.net/wiki/spaces/DOCS/pages/123/Page
 #       - https://acme.atlassian.net/wiki/spaces/DOCS/pages/456/Other
+#   - id: engineering-jira
+#     type: jira
+#     url: https://company.atlassian.net
+#     jql: project = ENG
 
 embedding:
   # Provider id. bow-local (default) needs no network; use "list" with

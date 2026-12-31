@@ -199,7 +199,7 @@ func PreflightSource(source Source, exclude []string) (*PreflightSummary, error)
 		return PreflightFile(source.Folder, exclude...)
 	case TypeFolder:
 		return PreflightFiles(source.Folder, exclude...)
-	case TypeGitHub, TypeConfluence:
+	case TypeGitHub, TypeConfluence, TypeJira:
 		return &PreflightSummary{}, nil
 	}
 

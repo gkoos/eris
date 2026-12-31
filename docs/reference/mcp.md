@@ -340,10 +340,9 @@ The grouped match supplies both the document ID and the zero-based section index
       "rank": 1,
       "chunkId": "team/deploy.txt:000000",
       "documentId": "team/deploy.txt",
-      "ExternalID": "deploy.txt",
+      "externalId": "deploy.txt",
       "title": "deploy",
       "localPath": "deploy.txt",
-      "ContainerKey": "",
       "sourceId": "team",
       "sourceType": "folder",
       "sourceUrl": "",
@@ -377,7 +376,7 @@ The section request reads the text using the identifiers from the search hit. No
   "dbPath": "./shared.db",
   "document": {
     "documentId": "team/deploy.txt",
-    "ExternalID": "deploy.txt",
+    "externalId": "deploy.txt",
     "title": "deploy",
     "sourceId": "team",
     "sourceType": "folder",
@@ -405,7 +404,7 @@ A request with only `documentId` returns the full short document and its section
   "dbPath": "./shared.db",
   "document": {
     "documentId": "team/deploy.txt",
-    "ExternalID": "deploy.txt",
+    "externalId": "deploy.txt",
     "title": "deploy",
     "sourceId": "team",
     "sourceType": "folder",
@@ -529,7 +528,7 @@ The index contains one chunk and one offline embedding per document.
 
 **`eris.list_containers`**
 
-Neither local source supplies a space key, so the tool returns an empty array.
+Neither local source supplies a container key, so the tool returns an empty array.
 
 ```json
 {

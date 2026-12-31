@@ -39,8 +39,8 @@
       "source"
     ],
     "Filters": {
-      "containerKey": "",
-      "externalId": "",
+      "ContainerKey": "",
+      "ExternalID": "",
       "FromDate": "",
       "ToDate": "",
       "Candidate": 0
@@ -57,7 +57,6 @@
       "externalId": "policy.txt",
       "title": "policy",
       "localPath": "policy.txt",
-      "containerKey": "",
       "sourceId": "policy",
       "sourceType": "file",
       "sourceUrl": "",

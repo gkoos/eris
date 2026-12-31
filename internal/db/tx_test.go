@@ -150,7 +150,7 @@ func TestReadSnapshotIgnoresAPublishLandingMidway(t *testing.T) {
 	}
 }
 
-func TestApplyDocumentPlanStoresATrimmedExternalID(t *testing.T) {
+func TestApplyDocumentPlanStoresTheExternalIDAsGiven(t *testing.T) {
 	ctx := context.Background()
 	database, err := Open(filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {
@@ -161,6 +161,7 @@ func TestApplyDocumentPlanStoresATrimmedExternalID(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 
+	// The spaces are part of the id: a relative path may begin or end with one.
 	doc := DocumentRecord{ID: "a/1", ExternalID: " 1 ", SourceID: "a", Title: "Page", LocalPath: "a.md", ContentHash: "h1", Sections: []SectionRecord{{Text: "banana"}}}
 	chunks := []ChunkRecord{{ID: "a/1:000000", ChunkIndex: 0, Text: "banana", ChunkHash: "c1"}}
 	if _, _, err := UpsertDocumentWithChunks(ctx, database, doc, chunks, ""); err != nil {
@@ -171,8 +172,8 @@ func TestApplyDocumentPlanStoresATrimmedExternalID(t *testing.T) {
 	if err := database.QueryRowContext(ctx, `SELECT external_id FROM documents WHERE id = 'a/1'`).Scan(&stored); err != nil {
 		t.Fatalf("read external id: %v", err)
 	}
-	if stored != "1" {
-		t.Fatalf("stored external id = %q, want %q", stored, "1")
+	if stored != " 1 " {
+		t.Fatalf("stored external id = %q, want %q", stored, " 1 ")
 	}
 }
 

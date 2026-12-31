@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1626,8 +1627,10 @@ func firstContainer(values []string) string {
 
 // parseAttributeFilters reads the --attributes JSON object. Numbers are decoded as
 // json.Number, so an integer filter keeps its exact text until the store binds it as a
-// number. The object is validated here, so a malformed filter is reported as a usage error
-// before any request is made.
+// number. The flag takes exactly one JSON object: `null` and a second value after the
+// object are refused rather than quietly removing the filter or dropping part of it. The
+// object is validated here too, so a malformed filter is a usage error before any request
+// is made.
 func parseAttributeFilters(raw string) (map[string]any, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -1639,6 +1642,17 @@ func parseAttributeFilters(raw string) (map[string]any, error) {
 	var attributes map[string]any
 	if err := decoder.Decode(&attributes); err != nil {
 		return nil, fmt.Errorf("--attributes must be a JSON object: %w", err)
+	}
+	// Decoding JSON null into a map succeeds with a nil map, which would silently mean
+	// "no filter"; only an object is a filter.
+	if attributes == nil {
+		return nil, errors.New("--attributes must be a JSON object, not null")
+	}
+	// Anything after the object is input the flag does not read. Refusing it beats
+	// applying the first object and ignoring the rest.
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, errors.New("--attributes must be a single JSON object")
 	}
 	if len(attributes) == 0 {
 		return nil, nil

@@ -106,7 +106,7 @@ Every call below takes `context.Context` and a database path first, followed by 
 | `Query(ctx, path, req)` | `*QueryResponse` | `Results` contains `QueryResult` values. `Total` counts ranked matches before pagination. `Facets` can be absent. This type lacks the CLI envelope. |
 | `Stats(ctx, path)` | `*StatsResponse` | `Stats` points to `IndexStats`. Inspect document counts, sources, corpus freshness and vector readiness. Marshals to the full stats envelope. |
 | `SourceStateOf(ctx, path, id)` | `*SourceStateResponse` | `Source` points to the latest committed `SourceState`, including attempt and warnings. Works for zero documents. Missing state is an error. |
-| `Spaces(ctx, path)` | `[]string` | Sorted distinct nonempty space keys. Local notes may have none. |
+| `Containers(ctx, path)` | `[]string` | Sorted distinct nonempty container keys. Local notes may have none. |
 | `GetDocument(ctx, path, id)` | `*Document` | Embedded `DocumentInfo`, full `Content`, `Chars` and `Sections` containing `SectionSummary` values. |
 | `GetSection(ctx, path, id, index)` | `*Section` | `Document` identifies the parent. `Index`, `Breadcrumb`, `Text` and `Chars` describe the section. Indexes start at zero. |
 

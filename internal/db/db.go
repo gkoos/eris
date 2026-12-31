@@ -397,6 +397,9 @@ type SearchFilters struct {
 	// Containers narrows to any of several containers and wins over ContainerKey when both
 	// are set, because a caller that fills both means "these containers".
 	Containers []string `json:",omitempty"`
+	// ExternalID matches the source's own document id exactly, without trimming: a folder
+	// or repository document's id is its relative path, where whitespace is part of the
+	// name. An empty value adds no filter.
 	ExternalID string
 	// ParentID keeps the direct children of one page. A page the crawler reported
 	// no parent for stores an empty value, which can never equal a requested id.
@@ -429,8 +432,9 @@ type SearchFilters struct {
 	UpdatedSince string `json:",omitempty"`
 	// Attributes keeps documents whose connector attributes match every supplied key:
 	// exact, case-sensitive, top-level string, number or boolean equality. Missing or
-	// null never matches, and a value of one JSON type never matches another.
-	Attributes map[string]any `json:"attributes,omitempty"`
+	// null never matches, and a value of one JSON type never matches another. The key is
+	// "Attributes" in the echoed request, like every other filter field.
+	Attributes map[string]any `json:",omitempty"`
 
 	Candidate int
 	// EmbeddingName restricts vector search to one embedding identity. It is set
@@ -475,11 +479,18 @@ func filterClauses(filters SearchFilters) ([]string, []any, error) {
 		}
 	}
 
+	// The external id is the source's own key: a folder or repository document's relative
+	// path, where leading or trailing whitespace is part of the name. It is compared
+	// exactly rather than trimmed, so two files that differ only by whitespace stay apart.
+	if filters.ExternalID != "" {
+		where = append(where, "d.external_id = ?")
+		args = append(args, filters.ExternalID)
+	}
+
 	for _, predicate := range []struct {
 		column string
 		value  string
 	}{
-		{"d.external_id", filters.ExternalID},
 		{"d.parent_id", filters.ParentID},
 		{"d.host", filters.Host},
 	} {
@@ -1162,8 +1173,10 @@ func PlanDocument(ctx context.Context, database Executor, doc DocumentRecord, ch
 	if doc.ID == "" {
 		return DocumentPlan{}, fmt.Errorf("document id is empty")
 	}
-	doc.ExternalID = strings.TrimSpace(doc.ExternalID)
-	if doc.ExternalID == "" {
+	// The external id is validated, not normalized: a folder or repository document's key
+	// is its relative path, where leading or trailing whitespace is part of the name. An
+	// id that is empty or only whitespace is refused; any other value is stored as given.
+	if strings.TrimSpace(doc.ExternalID) == "" {
 		return DocumentPlan{}, fmt.Errorf("document external id is empty")
 	}
 
@@ -1233,7 +1246,6 @@ func ApplyDocumentPlan(ctx context.Context, database Executor, doc DocumentRecor
 		return fmt.Errorf("database is nil")
 	}
 	doc.ID = strings.TrimSpace(doc.ID)
-	doc.ExternalID = strings.TrimSpace(doc.ExternalID)
 
 	switch plan.Status {
 	case "skipped":

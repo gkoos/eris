@@ -201,6 +201,47 @@ func TestResultMetadataOmitsUnreportedValues(t *testing.T) {
 	}
 }
 
+// TestResultJSONKeysAreExact pins the result contract a client parses: the document identity
+// fields are camelCase, an empty container is omitted rather than sent as an empty string,
+// and metadata carrying only attributes still appears. Decoding into a map keeps key case,
+// where a struct decode would accept any casing.
+func TestResultJSONKeysAreExact(t *testing.T) {
+	encoded, err := json.Marshal(Result{ExternalID: "1001", ContainerKey: "ENG", Revision: "7"})
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		t.Fatalf("decode result: %v", err)
+	}
+	for _, key := range []string{"externalId", "containerKey", "revision"} {
+		if _, ok := object[key]; !ok {
+			t.Fatalf("result = %s, want the %q key", encoded, key)
+		}
+	}
+	for _, wrong := range []string{"ExternalID", "externalID", "ContainerKey", "containerkey", "pageId", "spaceKey"} {
+		if _, ok := object[wrong]; ok {
+			t.Fatalf("result = %s, want no %q key", encoded, wrong)
+		}
+	}
+
+	encoded, err = json.Marshal(Result{ExternalID: "1001"})
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	if strings.Contains(string(encoded), "containerKey") {
+		t.Fatalf("result = %s, want an empty container omitted", encoded)
+	}
+
+	encoded, err = json.Marshal(Result{Metadata: db.DocumentMetadata{Attributes: map[string]any{"isSeed": true}}})
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	if !strings.Contains(string(encoded), `"metadata":{"attributes":{"isSeed":true}}`) {
+		t.Fatalf("result = %s, want attributes alone to carry the metadata object", encoded)
+	}
+}
+
 func TestRunParentFilterKeepsDirectChildren(t *testing.T) {
 	database := setupQueryTestDB(t)
 	seedQueryDocs(t, database)

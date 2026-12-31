@@ -140,7 +140,7 @@ Compare `fusion=...`, top result order, and top-gap in explain output.
 
 ## Filter Results
 
-By space key:
+By container key:
 
 ```sh
 eris query --db ./output/eris.db --q "secrets" --container SRE
@@ -203,7 +203,7 @@ page, ties keep the chunk-id order, and `total` counts documents in this mode.
 
 ## Summarise a Result Set
 
-See which spaces and people a search actually touches before paging through it:
+See which containers and people a search actually touches before paging through it:
 
 ```sh
 eris query --db ./output/eris.db --q "rotate secrets" \
@@ -227,7 +227,7 @@ short block instead:
 
 ```text
 facets:
-- space: SRE=4, OPS=1
+- container: SRE=4, OPS=1
 - author: Ada Lovelace=3, Grace Hopper=2
 ```
 

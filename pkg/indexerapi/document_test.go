@@ -2,8 +2,12 @@ package indexerapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/gkoos/eris/internal/db"
@@ -80,6 +84,46 @@ func TestGetSectionReturnsOneWholeSection(t *testing.T) {
 	}
 	if section.Document.Revision != "4" {
 		t.Fatalf("section document revision = %q, want 4", section.Document.Revision)
+	}
+}
+
+// TestDocumentInfoJSONKeysAreExact pins the document contract served by the Go API and the
+// MCP document tools. Decoding into a map keeps each key's case, where a struct decode would
+// accept any casing and hide a rename that never happened.
+func TestDocumentInfoJSONKeysAreExact(t *testing.T) {
+	doc, err := GetDocument(context.Background(), seedDocumentIndex(t), "docs/1")
+	if err != nil {
+		t.Fatalf("get document: %v", err)
+	}
+
+	encoded, err := json.Marshal(doc.DocumentInfo)
+	if err != nil {
+		t.Fatalf("marshal document info: %v", err)
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		t.Fatalf("decode document info: %v", err)
+	}
+
+	keys := make([]string, 0, len(object))
+	for key := range object {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	want := []string{
+		"containerKey", "documentId", "externalId", "localPath", "metadata", "revision", "sourceId", "sourceType", "title",
+	}
+	if !reflect.DeepEqual(keys, want) {
+		t.Fatalf("document keys = %v, want %v", keys, want)
+	}
+
+	// A document without a container omits the field instead of sending an empty string.
+	encoded, err = json.Marshal(DocumentInfo{ID: "notes/1", ExternalID: "1", Title: "Notes"})
+	if err != nil {
+		t.Fatalf("marshal document info: %v", err)
+	}
+	if strings.Contains(string(encoded), "containerKey") {
+		t.Fatalf("document = %s, want an empty container omitted", encoded)
 	}
 }
 

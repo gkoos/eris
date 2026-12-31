@@ -154,7 +154,7 @@ passed changes nothing:
 | --- | --- | --- |
 | `--container <key>` (repeatable) | `Containers` | any of these `container_key` values: a Confluence space key, a Jira project key, a future container. The multi-value list wins over a single `--container` |
 | `--source <id>` (repeatable) | `Sources` | any of these source ids, the ones the index was built with (`--source id=folder` or `sources:`) |
-| `--external-id <id>` | `ExternalID` | the source's own document id, such as a page id |
+| `--external-id <id>` | `ExternalID` | the source's own document id, such as a page id, matched exactly: a relative file path keeps any leading or trailing spaces |
 | `--attributes <json>` | `Attributes` | exact attribute matches, see below |
 | `--parent <id>` | `ParentID` | the direct children of one page; a page with no parent id never matches. A recursive subtree filter is not part of this flag |
 | `--host <host>` | `Host` | one crawled site; matters when a corpus spans hosts, where container keys can repeat |

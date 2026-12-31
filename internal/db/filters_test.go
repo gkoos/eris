@@ -235,6 +235,51 @@ func TestCrawlFiltersExcludeNonCrawlDocuments(t *testing.T) {
 	}
 }
 
+// TestExternalIDKeepsSignificantWhitespace covers a folder or repository document whose
+// relative path starts with a space: the id is stored exactly as given and matched exactly,
+// so two files that differ only by whitespace stay apart.
+func TestExternalIDKeepsSignificantWhitespace(t *testing.T) {
+	database := newTestDatabase(t)
+	ctx := context.Background()
+
+	for _, externalID := range []string{"report.md", " report.md"} {
+		docID := "notes/" + externalID
+		seedSearchDocument(t, database, DocumentRecord{
+			ID: docID, ExternalID: externalID, Title: "Report", LocalPath: externalID, SourceType: "folder",
+			ContentHash: "h-" + externalID, MetadataHash: "m-" + externalID,
+		}, ChunkRecord{ID: docID + ":000000", ChunkIndex: 0, Text: "shared term", ChunkHash: "c-" + externalID})
+	}
+
+	stored, err := GetDocument(ctx, database, "notes/ report.md")
+	if err != nil {
+		t.Fatalf("get document: %v", err)
+	}
+	if stored.ExternalID != " report.md" {
+		t.Fatalf("stored external id = %q, want the path as given", stored.ExternalID)
+	}
+
+	for _, tc := range []struct{ filter, want string }{
+		{"report.md", "notes/report.md"},
+		{" report.md", "notes/ report.md"},
+	} {
+		hits, err := SearchLexical(ctx, database, "shared", SearchFilters{ExternalID: tc.filter})
+		if err != nil {
+			t.Fatalf("lexical search: %v", err)
+		}
+		if len(hits) != 1 || hits[0].DocumentID != tc.want {
+			t.Fatalf("external id filter %q matched %v, want only %s", tc.filter, candidateIDs(hits), tc.want)
+		}
+	}
+}
+
+func TestUpsertRefusesAWhitespaceOnlyExternalID(t *testing.T) {
+	database := newTestDatabase(t)
+	doc := DocumentRecord{ID: "notes/1", ExternalID: "   ", Title: "Blank", LocalPath: "1.md", ContentHash: "h1"}
+	if _, _, err := UpsertDocumentWithChunks(context.Background(), database, doc, nil, ""); err == nil {
+		t.Fatal("a whitespace-only external id must be refused")
+	}
+}
+
 func TestFilterClausesIgnoresBlankValues(t *testing.T) {
 	where, args, err := filterClauses(SearchFilters{ContainerKey: "  ", Containers: []string{"", " "}, Author: " ", Host: "\t"})
 	if err != nil {

@@ -64,3 +64,43 @@ $reply.source.runId
 | `finished` | `summary` reports writes. A staged fill has only changed the replacement. Freshness checks may still fail. |
 
 Never interpret an interrupted stream as a rollback. [Reconcile the attempt](source-lifecycle.md#reconcile-a-lost-response) and use the [field reference](../reference/output.md) for the full command schemas.
+
+## Remote result examples
+
+These illustrative excerpts show selected fields of a single `results[]` entry from CLI query or MCP search. Both can share a container key. Use `sourceId` to disambiguate them and return the complete `documentId` when fetching text.
+
+**Jira Cloud**
+
+```json
+{
+  "sourceId": "issues",
+  "sourceType": "jira",
+  "documentId": "issues/10042",
+  "externalId": "10042",
+  "title": "ENG-42 — Fix deployment",
+  "containerKey": "ENG",
+  "sourceUrl": "https://acme.atlassian.net/browse/ENG-42",
+  "revision": "2026-12-01T09:00:00Z",
+  "metadata": {
+    "attributes": {"issueKey": "ENG-42", "priority": "High", "labels": ["api"]}
+  }
+}
+```
+
+**Direct Confluence crawl**
+
+```json
+{
+  "sourceId": "wiki",
+  "sourceType": "confluence",
+  "documentId": "wiki/acme.atlassian.net/123",
+  "externalId": "acme.atlassian.net/123",
+  "containerKey": "ENG",
+  "revision": "7",
+  "metadata": {
+    "attributes": {"depth": 0, "isSeed": true, "linksIn": 0, "linksOut": 3}
+  }
+}
+```
+
+Keep `revision` as a string. An explicit zero link count differs from an omitted count. See [connector attributes](../reference/metadata.md#connector-attributes) for supported filters.

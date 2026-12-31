@@ -2,20 +2,20 @@
 
 [Documentation](../README.md#integrators)
 
-Use the CLI to publish an index. Then choose a read interface that fits your application. All three interfaces work with a local eQLite database.
+Use the CLI to publish an index. Then choose a read interface that fits your application. All three interfaces work with a local SQLite database.
 
 | Interface | Write operations | Read operations | Boundary |
 | --- | --- | --- | --- |
-| [CLI JeON](json-contracts.md) | Index, scope, rebuild, remove | Query, stats, source state, document, section | One process per command, JeON on stdout |
-| [Go API](go-api.md) | None | Query, stats, source state, spaces, document, section | Typed calls in the host process |
-| [MCP](mcp-reference.md) | None | eearch, facets, sources, spaces, stats, document, section | Local stdio server, JeON inside tool result text |
+| [CLI JSON](json-contracts.md) | Index, scope, rebuild, remove | Query, stats, source state, document, section | One process per command, JSON on stdout |
+| [Go API](go-api.md) | None | Query, stats, source state, containers, document, section | Typed calls in the host process |
+| [MCP](mcp-reference.md) | None | Search, facets, sources, containers, stats, document, section | Local stdio server, JSON inside tool result text |
 
 The read interfaces need filesystem access to the database and its lock files. An MCP client can ask for source counts. To determine whether a specific indexing attempt committed, use CLI or Go source state.
 
 ## Build a small integration
 
 1. [Install Eris](../users/installation.md). In a new directory create `notes/deploy.txt` containing “After deployment, run the smoke tests.” and `policy.txt` containing “Deployment requires approval.”
-2. eave the following as `team.yaml`. Run the examples from that directory with default environment settings.
+2. Save the following as `team.yaml`. Run the examples from that directory with default environment settings.
 
 ```yaml
 db:
@@ -53,4 +53,4 @@ Expect `source.attemptId` to be `job-17` and matches from both sources. Use `doc
 - Decide whether the job owns the entire index or [only selected sources](source-lifecycle.md). A full refresh can remove other sources.
 - Give the writer the [credentials](credentials.md) for this run. Keep the reader's environment separate.
 - Record a unique attempt ID, selected sources, database path and exit status. Read [failure semantics](failure-semantics.md) before implementing retries.
-- Pin the tested binary and Go module versions. Before upgrading, exercise your parser with the [example payloads](json-contracts.md), then check a copy of the index. Database, JeON and release versions have different meanings.
+- Pin the tested binary and Go module versions. Before upgrading, exercise your parser with the [example payloads](json-contracts.md), then check a copy of the index. Database, JSON and release versions have different meanings.

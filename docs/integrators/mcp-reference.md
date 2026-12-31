@@ -72,7 +72,7 @@ Search returns excerpts. Read a complete section before relying on a statement t
 
 Use arrays for `sources`, `containers`, `facets` and `embeddingContext`. `containers` takes precedence over `containerKey`. Use native numbers and booleans. Some malformed search values silently fall back to defaults. Validate inputs in the client. Ranking priors and source weights come from configuration.
 
-Without overrides, search uses hybrid weighted fusion, alpha 0.70, RRF constant 60, 50 candidates per channel and a top 10. The search offset counts ranked rows. `limit: 0` inherits `topK`. `total` reflects the ranked set after the top-K cutoff. Facets count documents before that cutoff. The facets tool forces document grouping and defaults to space, author and source. Its empty facet map is `{}`.
+Without overrides, search uses hybrid weighted fusion, alpha 0.70, RRF constant 60, 50 candidates per channel and a top 10. The search offset counts ranked rows. `limit: 0` inherits `topK`. `total` reflects the ranked set after the top-K cutoff. Facets count documents before that cutoff. The facets tool forces document grouping and defaults to container, author and source. Its empty facet map is `{}`.
 
 ## Page through text safely
 

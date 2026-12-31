@@ -6,6 +6,18 @@ This guide shows practical `eris query` command patterns for local retrieval wor
 
 For field-by-field output details, see [CLI output](../reference/output.md).
 
+## Search across sources
+
+For this example, substitute your own folder, repository, seed URL and Jira site. Set the [remote credentials](sources.md#compare-sources). Use a fresh database because a full refresh removes omitted sources.
+
+```sh
+eris index --db ./mixed.db --source team:folder=./notes --source repo:github=acme/handbook@main --source wiki:confluence=https://acme.atlassian.net/wiki/spaces/ENG/pages/123/Page --source 'issues:jira=https://acme.atlassian.net|project = ENG'
+eris query --db ./mixed.db --q deployment --group document --facets source,container --json
+eris query --db ./mixed.db --q deployment --container ENG --source issues --attributes '{"priority":"High"}'
+```
+
+The first query searches all four collections. A Confluence space and a Jira project can both use `ENG`. Filtering by `--container ENG` alone includes both. The second query restricts the matches to high-priority Jira issues. To include just the local and repository documents, use `--source team --source repo` without a container or attribute filter.
+
 ## Prerequisites
 
 - You already ran indexing at least once.
@@ -146,10 +158,10 @@ By container key:
 eris query --db ./output/eris.db --q "secrets" --container SRE
 ```
 
-By page ID:
+By external ID, copied from the result (including the host when present):
 
 ```sh
-eris query --db ./output/eris.db --q "token" --external-id 123456
+eris query --db ./output/eris.db --q "token" --external-id acme.atlassian.net/123456
 ```
 
 By date range:
@@ -169,12 +181,12 @@ eris query --db ./output/eris.db --q "incident" --top-k 10
 Return 10 items starting from rank offset 20:
 
 ```sh
-eris query --db ./output/eris.db --q "incident" --offset 20 --limit 10
+eris query --db ./output/eris.db --q "incident" --top-k 30 --offset 20 --limit 10
 ```
 
 Notes:
 
-- `--offset` is zero-based.
+- `--offset` is zero-based. Ranking stops at `--top-k` before pagination. To see ranks 21–30, request at least 30 ranked items.
 - `--limit 0` means use `--top-k`.
 
 Keep at most one passage per page, so the top of a small `--top-k` covers several pages

@@ -12,7 +12,7 @@ See the [platform overview](../platform.md) and [MCP client integration guide](.
 
 ## Requirements
 
-Install matching binaries and build an index with the [compatible schema](compatibility.md). The server reads all five [source types](../users/sources.md) from that database.
+Install matching binaries and build an index with the [compatible schema](compatibility.md). The server reads all six [source types](../users/sources.md) from that database.
 
 ## Environment Variables
 
@@ -96,20 +96,21 @@ Search the indexed content from a local SQLite DB. Results are excerpts (chunks)
 | `expand` | | Context expansion chunk count |
 | `group` | | `document` returns one result per page (page score, `chunkCount`); default chunk-level |
 | `maxPerPage` | | Cap chunks per document in the results; `0` (default) means unlimited |
-| `containerKey` | | Filter by container key; the tool list_containers names them |
-| `externalId` | | Filter by the source\x27s own document id, such as a page id |
+| `containerKey` | | Filter by container key; discover keys with `eris.list_containers` |
+| `externalId` | | Match the returned external ID, such as a host-qualified Confluence page or a numeric Jira issue ID (string) |
+| `attributes` | | JSON object of [exact attribute matches](metadata.md#connector-attributes), for example `{"priority":"High"}`. All keys must match. Use strings, numbers or booleans. |
 | `parentId` | | Keep only the direct children of this page ID |
 | `fromDate` | | Lower bound `YYYY-MM-DD` |
 | `toDate` | | Upper bound `YYYY-MM-DD` |
 | `containers` | | Filter by any of these container keys; wins over `containerKey` |
 | `sources` | | Filter by any of several source ids; read them with `eris.list_sources` |
-| `host` | | Filter by crawled site host |
+| `host` | | Filter by site host |
 | `author` | | Creator or last modifier name, case-insensitive |
 | `createdBy` | | Creator name only |
 | `modifiedBy` | | Last modifier name only |
 | `depthMin` / `depthMax` | | Crawl depth bounds; `depthMin: 1` excludes seed pages |
 | `seedOnly` | | Only the pages the crawl started from |
-| `hasAttachments` | | Only pages that carry at least one attachment |
+| `hasAttachments` | | Only documents that carry at least one attachment |
 | `updatedSince` | | Modified within an age (`30d`, `2w`, `12h`) or after an absolute date (`2026-01-01`) |
 | `facets` | | Count documents per bucket over the ranked candidate set (bounded by `candidateK`), before `topK`: `container`, `author`, `source` |
 | `embeddingProvider` | | Override the provider for this call: `bow-local` \| `openai` \| `openai-compatible` |
@@ -137,13 +138,13 @@ Response fields:
 | `results` | Array of result objects with chunk text and score breakdown |
 | `facets` | Present only when `facets` was requested: `{ "container": {...}, "author": {...}, "source": {...} }` with document counts |
 
-Result objects carry `canonicalUrl` when the crawler recorded one, `revision` when the source reported one (a GitHub blob id, otherwise the page version, otherwise the modification time), `chunkCount` in `group: "document"` mode, and a `metadata` object with the document's crawler metadata (dates, version, parent, authors, link and attachment counts).
+Result objects carry `canonicalUrl` when the crawler recorded one, `revision` when the source reported one (a GitHub blob id, otherwise the page version, otherwise the modification time), `chunkCount` in `group: "document"` mode, and an optional `metadata` object with common fields and connector attributes.
 
 Failures are returned as tool errors that keep the indexer's message and add the fix when the cause is actionable: an embedding mismatch names both identities, a missing or vector-less index names the rebuild command, and a disabled vector channel points at `ERIS_EMBEDDING_SKIP`. An index that another process holds locked past the busy timeout — typically an indexing run that is rewriting it — is reported as temporary, with advice to retry; every tool that reads the index does this. `mode: "lexical"` works without any embedding configuration.
 
 ### `eris.list_containers`
 
-List the Confluence space keys the index contains, so a client can scope a search without knowing the keys in advance.
+Discover Confluence space keys and Jira project keys in the index. A shared key appears once. Combine `sources` and `containers` to select a particular collection.
 
 | Argument | Required | Description |
 |---|---|---|
@@ -230,9 +231,9 @@ Three of them bound each other:
 
 ### What is rejected, and what is silently defaulted
 
-Returned as a tool error: `group` set to anything but `document`; an invalid `depthMin`, `depthMax` or `embeddingDim` (including `null` or a non-integer); a negative `maxPerPage`, `depthMin`, `depthMax` or `embeddingDim`; `depthMin` greater than `depthMax`; an `updatedSince` that is neither an age (`30d`, `2w`, `12h`) nor a date; an unknown facet dimension (`unknown facet "x" (available: space, author, source)`).
+Returned as a tool error: `group` set to anything but `document`; an invalid `depthMin`, `depthMax` or `embeddingDim` (including `null` or a non-integer); a negative `maxPerPage`, `depthMin`, `depthMax` or `embeddingDim`; `depthMin` greater than `depthMax`; an `updatedSince` that is neither an age (`30d`, `2w`, `12h`) nor a date; an unknown facet dimension (`unknown facet "x" (available: container, author, source)`).
 
-Not rejected: values are coerced where they can be. A number or boolean sent as a string is parsed when it parses — `limit: "5"` is 5, `alpha: "0.4"` is 0.4, `seedOnly: "true"` is true — and a list accepts a comma-separated string as well as an array (`containers: "ENG,OPS"`). For other arguments, an unparseable value silently falls back to its default: `limit: "ten"` behaves like `limit: 0`, which inherits `topK`; `alpha: "high"` behaves like `0.70`; `seedOnly: "yes"` behaves like `false`.
+Not rejected: values are coerced where they can be. A number or boolean sent as a string is parsed when it parses — `limit: "5"` is 5, `alpha: "0.4"` is 0.4, `seedOnly: "true"` is true — and a list accepts a comma-separated string as well as an array (`containers: "ENG,OPS"`). Invalid `attributes` objects return a tool error. For some other arguments, an unparseable value silently falls back to its default: `limit: "ten"` behaves like `limit: 0`, which inherits `topK`; `alpha: "high"` behaves like `0.70`; `seedOnly: "yes"` behaves like `false`.
 
 For `depthMin`, `depthMax` and `embeddingDim`, integer strings such as `"5"` are accepted. Omit a depth bound to leave it open; `depthMax: 0` keeps only seed pages.
 
@@ -266,13 +267,14 @@ Each `results[]` entry is the indexer's `Result` object: see [Output Reference �
 
 | Field | When |
 |---|---|
-| `rank`, `chunkId`, `documentId`, `externalId`, `title`, `localPath`, `containerKey`, `sourceId`, `sourceType`, `sourceUrl`, `chunkText`, `chunkIndex`, `lexicalScore`, `vectorScore`, `fusedScore`, `fusion` | always |
+| `rank`, `chunkId`, `documentId`, `externalId`, `title`, `localPath`, `sourceId`, `sourceType`, `sourceUrl`, `chunkText`, `chunkIndex`, `lexicalScore`, `vectorScore`, `fusedScore`, `fusion` | always |
+| `containerKey` | when reported, such as a Jira project key or Confluence space key |
 | `canonicalUrl` | when the crawler recorded one; it is the link to open, never reconstructed from `sourceUrl` |
 | `revision` | when the source reported one: a GitHub blob id, otherwise the page version, otherwise the modification time |
 | `baseChunkText`, `contextStartIndex`, `contextEndIndex`, `contextChunkCount` | when `expand` widened the result |
 | `chunkCount` | in `group: "document"` mode |
 | `section`, `sectionIndex` | `sectionIndex` always; `section`, the heading breadcrumb, when the chunk sits under a heading. Pass `documentId` and `sectionIndex` to `eris.get_section` |
-| `metadata` | when the crawler reported any metadata for the document. Each field (`lastModifiedAt`, `createdAt`, `crawledAt`, `version`, `parentId`, `depth`, `isSeed`, `host`, `createdBy`, `modifiedBy`, `linksIn`, `linksOut`, `attachments`, `comments`) is omitted at its zero value, so an absent field means "none, or not reported" |
+| `metadata` | when available. Common fields include `lastModifiedAt`, `createdAt`, `parentId`, `host`, `createdBy`, `modifiedBy`, `attachments` and `comments`. Read [connector attributes](metadata.md#connector-attributes) such as `depth` under `metadata.attributes`. Preserve explicit `0` and `false` there. |
 | `metadataBoost`, `metadataFactors`, `sourceWeight` | when the configuration file enables `priors` or `source_weights` |
 
 An empty result set is `[]`, never `null`, so a client can iterate it without a nil check. The `facets` block appears in a search payload only when the call asked for facets.
@@ -574,7 +576,7 @@ The source inventory distinguishes the policy file from the team folder.
 - **Ranking priors come from the configuration file only.** Recency, authority, seed, depth and richness weighting, and per-source weights, are set in `config.yaml` and are not tool arguments; see gkoos/eris#59.
 - **No index build or refresh.** The server only reads. Building is `eris index <folder>`, and `stats.corpus.crawlCompletedAt` is the crawl timestamp *stored at index time* — it cannot see a later crawl. To tell whether the index is behind, compare it with the crawler's current `metadata.json` (`last_completed_crawl_completed_at`).
 - **stdio only.** There is no HTTP or SSE transport.
-- **`eris.list_containers` returns keys only** — no titles, counts or hierarchy. Sources without spaces, such as a folder of plain files, contribute no keys.
+- **`eris.list_containers` returns keys only** — no titles, counts or hierarchy. Sources without containers, such as a folder of plain files, contribute no keys.
 - **The caller owns the trust boundary.** `dbPath` opens any SQLite file the process can read, and `embeddingBaseURL` with `embeddingApiKeyEnv` can send a named environment variable's value to any host. Where the indexed content is untrusted, treat those two as privileged.
 
 ## Development
@@ -606,8 +608,8 @@ go test ./... -v
 
 The suite builds the server and drives it over stdio. Offline end-to-end tests build the indexer from this repository (`go build ./cmd/eris`), build an index from a temporary corpus with the default `bow-local` provider, and check:
 
-- the tool list, `eris.list_containers`, and a search narrowed by space;
-- an index of plain files only: `list_containers` returns an empty array and results carry an empty `containerKey`;
+- the tool list, `eris.list_containers`, and a search narrowed by container;
+- an index of plain files only: `list_containers` returns an empty array and results omit `containerKey`;
 - result shaping: `group: "document"` with `chunkCount`, `maxPerPage`, and `canonicalUrl`;
 - facet counts attached to a search payload;
 - `eris.stats`: size, stored embedding identity, metadata coverage and the crawl timestamp; then `eris.facets`, including the document total for a page with several matching chunks;

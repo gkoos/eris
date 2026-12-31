@@ -50,7 +50,7 @@ func searchArgumentOptions() []mcp.ToolOption {
 		mcp.WithBoolean("seedOnly", mcp.Description("Keep only the pages the crawl started from. Crawl sources only (confluence, confluence2md)")),
 		mcp.WithBoolean("hasAttachments", mcp.Description("Keep only pages that carry at least one attachment")),
 		mcp.WithString("updatedSince", mcp.Description("Keep pages modified within an age such as 30d, 2w or 12h, or after an absolute date such as 2026-01-01")),
-		mcp.WithObject("attributes", mcp.Description("Exact attribute filter: a JSON object of top-level attribute names to a string, number or boolean; every key must match. For example {\"statusCategory\":\"done\",\"priority\":1}")),
+		mcp.WithObject("attributes", mcp.Description("Exact attribute filter: a JSON object of top-level attribute names to a string, number or boolean; every key must match. For example {\"statusCategory\":\"done\",\"priority\":\"High\"}")),
 		mcp.WithArray("facets", mcp.Description("Count documents per bucket over the whole matching set, before topK: container, author, source"), mcp.WithStringItems()),
 		mcp.WithString("embeddingProvider", mcp.Description("Override the embedding provider for this call: bow-local, openai or openai-compatible")),
 		mcp.WithString("embeddingModel", mcp.Description("Override the embedding model for this call")),

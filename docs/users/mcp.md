@@ -52,7 +52,7 @@ Ask the assistant to use Eris for each step. The example assumes the updated dep
 | Ask | Expected tool and result |
 | --- | --- |
 | “How many documents are in this Eris index?” | `eris.stats` should report two documents |
-| “List the sources and spaces.” | `eris.list_sources` includes `default`. `eris.list_containers` can be empty for local notes. |
+| “List the sources and container keys.” | `eris.list_sources` includes `default`. `eris.list_containers` can be empty for local notes. |
 | “Search for deployment and show the document ID.” | `eris.search` returns `default/deploy.txt` |
 | “Count matching documents by source.” | `eris.facets` groups matches by source |
 | “Read the matching section, then the whole note.” | `eris.get_section` and `eris.get_document` return the smoke test and dashboard instructions |

@@ -58,5 +58,5 @@ The refresh should update one document and skip the unchanged backup note. The n
 ## Where to go next
 
 - [Add a policy file and search two sources](configuration.md).
-- [Index your own files, GitHub branch or Confluence pages](sources.md).
+- [Index your own files, GitHub repository, Confluence pages or Jira issues](sources.md).
 - [Tune a search](querying.md) or [connect an MCP client](mcp.md).

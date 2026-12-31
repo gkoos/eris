@@ -14,6 +14,15 @@ import (
 // misconfigured answer cannot stall a run indefinitely.
 const maxRetryAfter = 30 * time.Second
 
+// DefaultMaxAttempts is how many tries one request gets when the caller sets no attempt
+// limit: the first attempt and two retries. TransportOptions.MaxAttempts documents the same
+// default, and the zero value must behave that way.
+const DefaultMaxAttempts = 3
+
+// DefaultInitialBackoff is the delay before the first retry when none is configured; it
+// doubles per attempt up to maxRetryAfter.
+const DefaultInitialBackoff = 500 * time.Millisecond
+
 // retryTransport retries a request on a rate limit, a server error or a network failure.
 // The request is replayed through GetBody, which is how the search POST keeps the identical
 // JQL, field list and continuation token on every attempt. A request whose body cannot be
@@ -34,7 +43,7 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	attempts := t.maxAttempts
 	if attempts < 1 {
-		attempts = 1
+		attempts = DefaultMaxAttempts
 	}
 
 	for attempt := 1; ; attempt++ {
@@ -113,7 +122,7 @@ func (t *retryTransport) backoff(attempt int, resp *http.Response) time.Duration
 
 	initial := t.initialBackoff
 	if initial <= 0 {
-		initial = 500 * time.Millisecond
+		initial = DefaultInitialBackoff
 	}
 	if wait := initial << (attempt - 1); wait < maxRetryAfter {
 		return wait

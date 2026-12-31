@@ -51,6 +51,7 @@ type fakeJiraSite struct {
 	mu            sync.Mutex
 	issues        []fakeJiraIssue
 	searchStatus  int
+	searchBody    string
 	commentStatus map[string]int
 	server        *httptest.Server
 }
@@ -103,6 +104,14 @@ func (s *fakeJiraSite) setSearchStatus(status int) {
 	s.searchStatus = status
 }
 
+// setSearchBody answers every search with this raw body instead of the issue listing, which
+// is how a malformed or incomplete search response is simulated.
+func (s *fakeJiraSite) setSearchBody(body string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.searchBody = body
+}
+
 func (s *fakeJiraSite) setCommentStatus(issueID string, status int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -117,12 +126,18 @@ func (s *fakeJiraSite) search(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	status := s.searchStatus
+	body := s.searchBody
 	issues := append([]fakeJiraIssue(nil), s.issues...)
 	s.mu.Unlock()
 
 	if status != 0 {
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(`{"errorMessages":["search failed"]}`))
+
+		return
+	}
+	if body != "" {
+		_, _ = w.Write([]byte(body))
 
 		return
 	}

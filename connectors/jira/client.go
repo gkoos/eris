@@ -26,9 +26,10 @@ const searchPageSize = 100
 // TransportOptions tune the HTTP client one connector client uses.
 type TransportOptions struct {
 	// MaxAttempts bounds tries for a rate-limited, failed or unreachable request. Zero or
-	// below means three attempts.
+	// below means DefaultMaxAttempts (three attempts: the first and two retries).
 	MaxAttempts int
-	// InitialBackoff is the delay before the first retry; it doubles per attempt.
+	// InitialBackoff is the delay before the first retry; it doubles per attempt. Zero or
+	// below means DefaultInitialBackoff.
 	InitialBackoff time.Duration
 	// Timeout bounds one whole request. Zero means 90 seconds.
 	Timeout time.Duration
@@ -156,6 +157,13 @@ func (c *Client) Search(ctx context.Context, jql string) ([]Issue, error) {
 		var page searchResponse
 		if err := c.do(ctx, http.MethodPost, "/rest/api/3/search/jql", payload, &page); err != nil {
 			return nil, err
+		}
+		// A page that carries no issues array is not an empty result: the field is absent
+		// from a malformed or truncated answer, and taking it as "no issues" would let the
+		// sync treat every previously indexed issue as deleted. An explicit [] is a valid
+		// empty selection and decodes to a non-nil slice.
+		if page.Issues == nil {
+			return nil, errors.New("jira search returned a page without an issues array")
 		}
 		issues = append(issues, page.Issues...)
 		if page.IsLast {

@@ -54,6 +54,43 @@ func TestJiraIsolatedFailureRemovesItsCopyAndRecoversAtTheSameRevision(t *testin
 	}
 }
 
+func TestJiraSearchWithoutAnIssuesArrayFailsAndKeepsTheIndex(t *testing.T) {
+	site := newFakeJiraSite(t, jiraIssue("1", "ENG-1", "Fix login"))
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	sources := jiraSources(site)
+
+	first, err := indexPathJiraSource(t, site, dbPath, sources, nil)
+	if err != nil {
+		t.Fatalf("first index: %v", err)
+	}
+	if !documentExists(t, dbPath, "eng/1") {
+		t.Fatal("the issue must be indexed first")
+	}
+
+	// A successful-looking answer that carries no issues array is not an empty selection:
+	// the sync must fail and leave the previously indexed issue alone.
+	site.setSearchBody(`{"isLast": true}`)
+	if _, err := indexPathJiraSource(t, site, dbPath, sources, nil); err == nil {
+		t.Fatal("a search answer without an issues array must fail the run")
+	}
+	if !documentExists(t, dbPath, "eng/1") {
+		t.Fatal("an incomplete search answer must not remove the indexed issue")
+	}
+	if state := sourceStateOf(t, dbPath, "eng"); state.CompletedAt != first.Sources[0].CompletedAt {
+		t.Fatalf("state = %+v, want the earlier committed result kept", state)
+	}
+
+	// An explicitly empty selection is still a complete listing and does prune.
+	site.setSearchBody(`{"issues": [], "isLast": true}`)
+	cleared, err := indexPathJiraSource(t, site, dbPath, sources, nil)
+	if err != nil {
+		t.Fatalf("empty listing: %v", err)
+	}
+	if cleared.Deleted != 1 || documentExists(t, dbPath, "eng/1") {
+		t.Fatalf("empty listing = deleted %d, want the issue removed once the listing is complete", cleared.Deleted)
+	}
+}
+
 func TestJiraFailedListingPrunesNothing(t *testing.T) {
 	site := newFakeJiraSite(t, jiraIssue("1", "ENG-1", "Fix login"))
 	dbPath := filepath.Join(t.TempDir(), "index.db")

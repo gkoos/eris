@@ -124,6 +124,55 @@ func TestSearchRejectsBrokenPagination(t *testing.T) {
 	}
 }
 
+func TestSearchDistinguishesAnEmptySelectionFromAMissingIssuesArray(t *testing.T) {
+	// A final page without the issues field would otherwise read as a complete empty listing,
+	// which would let a sync prune every previously indexed issue.
+	missingIssues := map[string]http.HandlerFunc{
+		"only the last marker": func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"isLast": true}`))
+		},
+		"null issues": func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"issues": null, "isLast": true}`))
+		},
+		"second page without issues": func(w http.ResponseWriter, r *http.Request) {
+			var req searchRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.NextPageToken == "" {
+				_, _ = w.Write([]byte(`{"issues": [{"id": "1", "key": "ENG-1", "fields": {"summary": "One"}}], "isLast": false, "nextPageToken": "page-2"}`))
+
+				return
+			}
+			_, _ = w.Write([]byte(`{"isLast": true}`))
+		},
+	}
+	for name, handler := range missingIssues {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(handler)
+			defer server.Close()
+
+			client := NewClient(Options{APIBase: server.URL, SiteURL: server.URL, Mode: AuthModeClassic, Username: testUser, Token: testToken, Transport: testTransport()})
+			if _, err := client.Search(context.Background(), "project = ENG"); err == nil || !strings.Contains(err.Error(), "without an issues array") {
+				t.Fatalf("err = %v, want the missing issues array refused", err)
+			}
+		})
+	}
+
+	// An explicit empty array is a valid empty selection.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"issues": [], "isLast": true}`))
+	}))
+	defer server.Close()
+
+	client := NewClient(Options{APIBase: server.URL, SiteURL: server.URL, Mode: AuthModeClassic, Username: testUser, Token: testToken, Transport: testTransport()})
+	issues, err := client.Search(context.Background(), "project = ENG")
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if len(issues) != 0 {
+		t.Fatalf("issues = %v, want none", issues)
+	}
+}
+
 func TestSearchRetryReplaysTheIdenticalBody(t *testing.T) {
 	var mu sync.Mutex
 	var requests []searchRequest

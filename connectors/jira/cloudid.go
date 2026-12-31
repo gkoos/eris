@@ -46,7 +46,7 @@ func ResolveCloudID(ctx context.Context, siteURL string) (string, error) {
 func resolveCloudIDAt(ctx context.Context, siteURL, origin string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(siteURL))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return "", fmt.Errorf("Jira site URL %q is not an absolute URL", siteURL)
+		return "", fmt.Errorf("jira site URL %q is not an absolute URL", siteURL)
 	}
 	if strings.TrimSpace(origin) == "" {
 		origin = parsed.Scheme + "://" + parsed.Host

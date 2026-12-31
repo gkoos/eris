@@ -133,6 +133,19 @@ func TestReindexHintRepeatsAFlagPerConfluenceSeed(t *testing.T) {
 	}
 }
 
+func TestReindexHintRepeatsAJiraSourceWithItsQuery(t *testing.T) {
+	sources := []indexer.Source{{
+		ID: "eng", Type: indexer.TypeJira,
+		URL: "https://company.atlassian.net", JQL: "project = ENG",
+	}}
+
+	got := reindexHint(sources, "idx.db", "")
+	want := `eris index --source 'eng:jira=https://company.atlassian.net|project = ENG' --db idx.db`
+	if got != want {
+		t.Fatalf("hint = %q, want %q", got, want)
+	}
+}
+
 func TestIndexHintKeepsAScopedRunScopedAndAsksForACrawl(t *testing.T) {
 	sources := []indexer.Source{{ID: "a", Folder: "one"}}
 	base := reindexHint(sources, "idx.db", "")
@@ -141,7 +154,7 @@ func TestIndexHintKeepsAScopedRunScopedAndAsksForACrawl(t *testing.T) {
 		t.Fatalf("unscoped hint = %q, want %q", got, base)
 	}
 
-	want := "eris index --source <confluence-id>=<folder> --db idx.db --scoped"
+	want := "eris index --source <source-id>=<value> --db idx.db --scoped"
 	if got := indexHint(sources, "idx.db", "", true); got != want {
 		t.Fatalf("scoped hint = %q, want %q", got, want)
 	}

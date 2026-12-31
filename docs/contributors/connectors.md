@@ -107,6 +107,8 @@ This fixture reads immutable bytes and has no checkpoint. It exercises listing, 
 4. Decide when a checkpoint proves that content is current. A GitHub run with `hasFailures` must retry at the same commit. A truncated tree fails the source. A local gap protects previously indexed descendants. Never turn incomplete discovery into an empty successful scan.
 5. Check [source lifecycle](../integrators/source-lifecycle.md), staged type validation, source removal, counts, filters and [credential documentation](../integrators/credentials.md). Update the example configuration and user guide.
 
+The [Jira connector](../../connectors/jira/) is the worked example of a query-driven remote source: a list endpoint that paginates on an opaque token instead of a tree, credentials validated by a read-only probe before any corpus is accepted, and a per-issue/per-source error split of its own (a 404 for one issue is that issue's failure; a rejected credential, a rate limit or a server error aborts the source). Its document bodies reuse the shared ADF renderer in [connectors/atlassian/adf](../../connectors/atlassian/adf), which the Confluence Markdown package delegates to.
+
 ## Contract tests
 
 Start from [GitHub](../../internal/service/github_source_test.go) or [Confluence](../../internal/service/confluence_source_test.go) fixtures. Test the initial scan, unchanged scan, content change, confirmed deletion, incomplete scan, isolated read failure, recovery at the same revision, authentication failure and cancellation. Check stored text and committed state after each operation. Repeat with a second source sharing the same item key and verify a scoped refresh leaves it untouched.

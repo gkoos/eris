@@ -248,6 +248,9 @@ type LoadOptions struct {
 	// clients that read each host, the crawl settings and the ids the index holds for the
 	// source. It is ignored for every other type.
 	Confluence *ConfluenceLoad
+	// Jira carries what a jira source needs besides its configuration: the client bound to
+	// the source's site. It is ignored for every other type.
+	Jira *JiraLoad
 }
 
 type ChunkInput struct {
@@ -304,6 +307,8 @@ func LoadSourceWith(ctx context.Context, source Source, chunkSize int, overlap i
 		return loadGitHub(ctx, source, chunkSize, overlap, opts)
 	case TypeConfluence:
 		return loadConfluence(ctx, source, chunkSize, overlap, opts)
+	case TypeJira:
+		return loadJira(ctx, source, chunkSize, overlap, opts)
 	}
 
 	return loadCorpus(source, chunkSize, overlap)

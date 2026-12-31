@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -21,6 +22,8 @@ const (
 	TypeConfluence = "confluence"
 	// TypeGitHub is a GitHub repository branch.
 	TypeGitHub = "github"
+	// TypeJira is a Jira Cloud site read through a JQL query.
+	TypeJira = "jira"
 )
 
 // IsLocalType reports whether a type reads a local path. A local source retains an
@@ -34,9 +37,9 @@ func IsLocalType(sourceType string) bool {
 	return false
 }
 
-// IsKnownType reports whether sourceType is one of the five source types.
+// IsKnownType reports whether sourceType is one of the source types this build knows.
 func IsKnownType(sourceType string) bool {
-	return IsLocalType(sourceType) || sourceType == TypeConfluence || sourceType == TypeGitHub
+	return IsLocalType(sourceType) || sourceType == TypeConfluence || sourceType == TypeGitHub || sourceType == TypeJira
 }
 
 // IsIndexableType reports whether this build can read the type.
@@ -71,6 +74,10 @@ type Source struct {
 	Commit     string
 	// Seeds are the start URLs of a confluence crawl.
 	Seeds []string
+	// URL is the Jira Cloud site root of a jira source, and JQL the query that selects its
+	// issues. Neither is used by any other type.
+	URL string
+	JQL string
 }
 
 // SingleSource is the source list for one folder passed without an id. Its type is
@@ -117,10 +124,44 @@ func ParseSourceSpec(spec string) (Source, error) {
 
 		return source, nil
 	}
+	if source.Type == TypeJira {
+		// Only the first "=" split the id from the value, so "=" signs inside the JQL are
+		// part of the query. The first "|" separates the site URL from the JQL.
+		siteURL, jql, ok := strings.Cut(input, "|")
+		if !ok || strings.TrimSpace(siteURL) == "" || strings.TrimSpace(jql) == "" {
+			return Source{}, fmt.Errorf("source %q of type jira must be written id:jira=<site URL>|<JQL>", spec)
+		}
+		source.URL = strings.TrimSpace(siteURL)
+		source.JQL = strings.TrimSpace(jql)
+
+		return source, nil
+	}
 
 	source.Folder = input
 
 	return source, nil
+}
+
+// normalizeJiraSiteURL checks that a Jira source names an https site root and nothing else:
+// Jira is reached at the site, not at an API path, and a URL carrying credentials, a query
+// or a fragment is refused rather than stored. The site is stored without a trailing slash,
+// so the same site is written one way whatever the caller typed.
+func normalizeJiraSiteURL(raw string) (string, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" {
+		return "", fmt.Errorf("%q is not an https URL", raw)
+	}
+	if parsed.User != nil {
+		return "", errors.New("must not carry credentials")
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", errors.New("must not carry a query or a fragment")
+	}
+	if path := strings.TrimRight(parsed.Path, "/"); path != "" {
+		return "", fmt.Errorf("must name the site root, not the path %q", path)
+	}
+
+	return "https://" + parsed.Host, nil
 }
 
 // DetectType reads the type of a new local path that was given none: a crawler output
@@ -160,6 +201,12 @@ func validateKind(source Source) error {
 		return fmt.Errorf("source %q commit %q must be a full 40-character SHA", source.ID, source.Commit)
 	case source.Type == TypeConfluence && len(source.Seeds) == 0:
 		return fmt.Errorf("source %q needs at least one crawl seed", source.ID)
+	case source.Type == TypeJira && source.URL == "":
+		return fmt.Errorf("source %q needs a url", source.ID)
+	case source.Type == TypeJira && source.JQL == "":
+		return fmt.Errorf("source %q needs a nonempty jql", source.ID)
+	case source.Type != TypeJira && (source.URL != "" || source.JQL != ""):
+		return fmt.Errorf("source %q of type %q takes no url or jql", source.ID, source.Type)
 	}
 	for _, seed := range source.Seeds {
 		parsed, err := url.Parse(seed)
@@ -232,6 +279,17 @@ func normalizeSources(sources []Source, detect bool) ([]Source, error) {
 		source.Repository = strings.TrimSpace(source.Repository)
 		source.Branch = strings.TrimSpace(source.Branch)
 		source.Commit = strings.ToLower(strings.TrimSpace(source.Commit))
+		// A Jira source's URL is normalised to the site root it names, and its JQL keeps
+		// its inner spacing, quotes and "=" signs; only the surrounding whitespace goes.
+		source.URL = strings.TrimSpace(source.URL)
+		source.JQL = strings.TrimSpace(source.JQL)
+		if source.Type == TypeJira && source.URL != "" {
+			siteURL, err := normalizeJiraSiteURL(source.URL)
+			if err != nil {
+				return nil, fmt.Errorf("source %q url %w", source.ID, err)
+			}
+			source.URL = siteURL
+		}
 		if source.Type == "" && detect {
 			if source.Folder == "" {
 				return nil, fmt.Errorf("source %q has no type and no path to detect one from", source.ID)

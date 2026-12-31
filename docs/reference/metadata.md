@@ -8,6 +8,7 @@
 | GitHub | Path in the pinned tree | Blob ID for the document and commit SHA for the source |
 | Confluence export | Host and page ID when available | Manifest and front matter as described below |
 | Direct Confluence crawl | Host and page ID | Page version, hierarchy, authors, links and timestamps from the crawl |
+| Jira Cloud (JQL) | Issue numeric ID | Issue key, project key, update time and the standard Jira attributes below |
 
 Use the returned `documentId` as an opaque identifier. The same native item key can occur in several sources. A section number is specific to a document revision.
 
@@ -57,6 +58,13 @@ The crawl attributes are `depth`, `isSeed`, `linksIn`, `linksOut` and `crawledAt
 same keys in both crawl modes, so a direct crawl and an export of the same page store the
 same values. A direct crawl always knows all five except a crawl time; an export stores
 only what its manifest reported.
+
+A Jira issue stores its own standard attributes instead: `issueKey`, `issueType`, `status`,
+`statusCategory`, `priority`, `resolution`, `resolvedAt`, `assignee`, `reporter`, `labels`
+and `components`. Labels and components are stored as arrays, sorted so a change of the
+server's ordering alone is not a change. None of them is a crawl attribute: the crawl
+filters, priors and coverage counts read only `confluence` and `confluence2md` documents,
+while `--attributes` filters any document by any stored attribute.
 
 The [source_state table](../contributors/storage.md#data-model) holds the latest committed result of each source, including crawl timestamps when present. Eris derives the corpus summary at read time.
 

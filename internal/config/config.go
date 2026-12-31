@@ -74,19 +74,23 @@ type SourceWeight struct {
 }
 
 // Source is one source to index. Which fields apply depends on its type: a local path for
-// file, folder and confluence2md, a repository with a branch or a commit for github, and
-// crawl seeds for confluence. Credentials never belong here.
+// file, folder and confluence2md, a repository with a branch or a commit for github, crawl
+// seeds for confluence, and a site URL with a JQL query for jira. Credentials never belong
+// here: remote sources read them from the environment.
 type Source struct {
 	ID string `mapstructure:"id"`
-	// Type is one of file, folder, confluence2md, confluence and github. A source
+	// Type is one of file, folder, confluence2md, confluence, github and jira. A source
 	// without one gets its type detected from its path when it is new, and keeps the type
-	// the index already holds for it otherwise.
+	// the index already holds for it otherwise; jira is never detected and names its type.
 	Type       string   `mapstructure:"type"`
 	Path       string   `mapstructure:"path"`
 	Repository string   `mapstructure:"repository"`
 	Branch     string   `mapstructure:"branch"`
 	Commit     string   `mapstructure:"commit"`
 	Seeds      []string `mapstructure:"seeds"`
+	// URL is the Jira Cloud site root and JQL the query selecting the issues of a jira source.
+	URL string `mapstructure:"url"`
+	JQL string `mapstructure:"jql"`
 }
 
 // DB holds index storage settings.

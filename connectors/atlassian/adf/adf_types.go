@@ -1,4 +1,4 @@
-package markdown
+package adf
 
 // ADFDoc is the top-level Atlassian Document Format document.
 type ADFDoc struct {

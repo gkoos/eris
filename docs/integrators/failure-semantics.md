@@ -30,6 +30,8 @@ The table assumes an existing compatible index. An individual failure can be par
 | GitHub tree truncated, branch or commit unavailable or source-wide outage | No new checkpoint or published changes. | Fix access or wait for recovery, then retry the source. |
 | Direct Confluence page fails individually | The failed page can be removed. Incomplete discovery protects previously indexed pages not reached. | Check warnings and recrawl. Confirmed deletions can still apply. |
 | Confluence seed failure, invalid credentials, outage or rate limiting aborts the source | Previous published content and source state remain. | Fix credentials or wait before retrying. |
+| Jira issue fails on its own: its comment listing is unreadable for that issue or its body is not valid ADF | The failed issue is removed and `hasFailures` allows a retry at the same revision. | Refresh the source again. Inspect warnings and the failure flag. |
+| Jira failed listing or pagination, invalid JQL, rejected credentials, outage or exhausted rate limiting aborts the source | Nothing is published or pruned. | Fix the query or credentials, or wait for recovery, then retry the source. |
 | Embedding or write failure before commit | Changes roll back. A failed replacement build keeps the live index. | Correct the provider or storage problem. Reconcile if the response was lost. |
 
 These distinctions are covered by the [local file](../../internal/service/files_failure_test.go), [GitHub](../../internal/service/github_source_test.go), [Confluence](../../internal/service/confluence_source_test.go) and [atomic indexing](../../internal/service/atomic_index_test.go) tests.

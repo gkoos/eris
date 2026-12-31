@@ -12,6 +12,7 @@ import (
 
 	"github.com/gkoos/eris/connectors/confluence"
 	"github.com/gkoos/eris/connectors/github"
+	"github.com/gkoos/eris/connectors/jira"
 	"github.com/gkoos/eris/internal/db"
 	"github.com/gkoos/eris/internal/embedding"
 	"github.com/gkoos/eris/internal/indexer"
@@ -54,6 +55,10 @@ type IndexRequest struct {
 	// pointed at a test server here; command paths leave it nil and resolve credentials from
 	// the environment.
 	Confluence *confluence.ClientSet
+	// Jira overrides the clients jira sources read through, one per site. Tests inject
+	// clients pointed at a test server here; command paths leave it nil and resolve
+	// credentials from the environment.
+	Jira *jira.ClientSet
 }
 
 // SourceResult is what one source contributed to an index run.
@@ -324,6 +329,18 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 		githubClient = newGitHubClient()
 	}
 
+	// Jira credentials are resolved for every distinct site of the run before any source is
+	// read, so the rule about a cloud ID override across several sites is checked against all
+	// of them at once. Credentials come from the environment, never from the shared config.
+	jiraClients := req.Jira
+	if jiraClients == nil && hasJiraSource(sources) {
+		resolved, err := resolveJiraClients(ctx, sources)
+		if err != nil {
+			return nil, fmt.Errorf("index ingestion failed: %w", err)
+		}
+		jiraClients = resolved
+	}
+
 	var documents []indexer.DocumentInput
 	var retainedIDs []string
 	// keptByCheck counts the documents a source kept because its commit was already indexed.
@@ -347,6 +364,13 @@ func Index(ctx context.Context, req IndexRequest) (*IndexResponse, error) {
 				return nil, fmt.Errorf("index ingestion failed for source %q: %w", source.ID, err)
 			}
 			sourceOptions.Confluence = load
+		}
+		if source.Type == indexer.TypeJira {
+			load, err := jiraLoadFor(source, jiraClients, req.Progress)
+			if err != nil {
+				return nil, fmt.Errorf("index ingestion failed for source %q: %w", source.ID, err)
+			}
+			sourceOptions.Jira = load
 		}
 
 		corpus, err := indexer.LoadSourceWith(ctx, source, indexer.DefaultChunkSize, indexer.DefaultChunkOverlap, sourceOptions)
@@ -887,6 +911,65 @@ func confluenceLoadFor(ctx context.Context, source indexer.Source, dbPath string
 	}
 
 	return load, nil
+}
+
+// resolveJiraClients authenticates the run's Jira credentials against every distinct Jira
+// site it reads. Credentials are read from the environment and never from the shared
+// configuration, as with the other remote sources; the connector refuses a cloud ID override
+// when the run reads several distinct sites.
+func resolveJiraClients(ctx context.Context, sources []indexer.Source) (*jira.ClientSet, error) {
+	sites := make([]string, 0, len(sources))
+	for _, source := range sources {
+		if source.Type == indexer.TypeJira {
+			sites = append(sites, source.URL)
+		}
+	}
+
+	return jira.ResolveAuth(ctx, jira.AuthOptions{
+		Sites:    sites,
+		Username: os.Getenv("JIRA_USERNAME"),
+		Token:    os.Getenv("JIRA_TOKEN"),
+		AuthMode: os.Getenv("JIRA_AUTH_MODE"),
+		CloudID:  os.Getenv("JIRA_CLOUD_ID"),
+	})
+}
+
+// jiraLoadFor builds what one jira source is read with: the client bound to its own site and
+// the progress callback that reports each acquired issue as the existing crawl progress
+// event, one event per issue.
+func jiraLoadFor(source indexer.Source, clients *jira.ClientSet, progress func(ProgressEvent)) (*indexer.JiraLoad, error) {
+	client := clients.ForSite(source.URL)
+	if client == nil {
+		return nil, fmt.Errorf("no Jira client was resolved for site %s", source.URL)
+	}
+
+	load := &indexer.JiraLoad{Client: client}
+	if progress != nil {
+		sourceID := source.ID
+		load.OnEvent = func(event indexer.JiraEvent) {
+			progress(ProgressEvent{
+				Event:      "crawl",
+				Kind:       "page",
+				SourceID:   sourceID,
+				DocumentID: event.DocumentID,
+				Status:     event.Status,
+				Message:    event.Message,
+			})
+		}
+	}
+
+	return load, nil
+}
+
+// hasJiraSource reports whether any source of the run reads a Jira site.
+func hasJiraSource(sources []indexer.Source) bool {
+	for _, source := range sources {
+		if source.Type == indexer.TypeJira {
+			return true
+		}
+	}
+
+	return false
 }
 
 // resolveCommittedTypes gives each source without a type the one the index already holds

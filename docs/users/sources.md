@@ -11,6 +11,7 @@ A source ID identifies a collection across runs. Keep it stable so filters and d
 | `confluence2md` | `path` | Export manifest and the pages it lists |
 | `github` | `repository`, and `branch` or `commit` | One repository at a branch head or a pinned commit |
 | `confluence` | `seeds` | Confluence Cloud pages discovered from seed URLs |
+| `jira` | `url`, `jql` | Jira Cloud issues the JQL query selects |
 
 ## Files and folders
 
@@ -58,6 +59,26 @@ sources:
 ```
 
 Replace both URLs with accessible pages. Save as `wiki.yaml` and run `eris index --config wiki.yaml --progress`. This crawls from the seeds on each run and renders in memory. No export directory is created. Repeat `--source wiki:confluence=URL` with the same ID to supply multiple seeds without YAML. Comments can contribute indexed text and links. Discovery also follows children and supported macros. Look for `incomplete`, `incompleteReasons` and `retainedPages` in [index output](../reference/output.md). See [failure behaviour](../integrators/failure-semantics.md) when pages are missing.
+
+## Jira Cloud
+
+Supply `JIRA_USERNAME` (the Atlassian account email) and `JIRA_TOKEN` through the process environment. Optional settings are `JIRA_AUTH_MODE` (`auto`, `classic` or `scoped`) and `JIRA_CLOUD_ID`. Keep credentials out of the YAML file.
+
+```yaml
+db:
+  path: ./jira.db
+sources:
+  - id: engineering-jira
+    type: jira
+    url: https://company.atlassian.net
+    jql: project = ENG
+```
+
+The `url` is the Jira Cloud site itself, not an API path. `jql` is sent to Jira as written: no status restriction, date limit or rewriting is added, so one query can cover several projects or any status or label selection. Without YAML, write `--source 'engineering-jira:jira=https://company.atlassian.net|project = ENG'`, quoting the whole value because the query contains spaces. The first `|` separates the site URL from the query. Save the YAML as `jira.yaml` and run `eris index --config jira.yaml --progress`.
+
+One issue is one document, including its description and its visible comments; attachment contents are never downloaded. Each issue's key and summary become the title, its project key the container, and its update time the document revision. The issue type, status, resolution, priority, components and labels appear in the document text and as attributes; the assignee, reporter, status category and resolution date are attributes only. Filter on them exactly, for example `eris query --q 'authentication' --source engineering-jira --container ENG --attributes '{"issueType":"Bug","statusCategory":"done"}'`.
+
+Every sync lists the whole JQL selection again and lets the existing content and metadata checks decide what to rewrite, so an empty query result removes the previously indexed issues of that source. An issue that fails on its own (its comments cannot be read, or its body is not a valid Atlassian Document Format document) is removed from the index and retried on the next sync, while a failed listing, rejected credentials or exhausted server errors fail the run and prune nothing. The Jira credentials decide which issues are visible on each sync; queries do not enforce Jira permissions. See [failure behaviour](../integrators/failure-semantics.md).
 
 ## Combine collections
 

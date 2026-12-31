@@ -159,7 +159,7 @@ List the sources the index holds, so a client can scope a search with `sources` 
 |---|---|---|
 | `dbPath` | | Override DB path. Falls back to `ERIS_DB`, then to `db.path` of the configuration file, then to `eris.db` in the current working directory. |
 
-Response fields: `schemaVersion`, `tool`, `dbPath`, `count`, and `sources` — an array ordered by id of `{ "id", "type", "documents", "chunks" }`, empty when the index holds no documents. `type` is one of `file`, `folder`, `confluence2md`, `confluence` or `github`. A result carries the same `sourceId` and `sourceType`, and its `documentId` is prefixed with the source id.
+Response fields: `schemaVersion`, `tool`, `dbPath`, `count`, and `sources` — an array ordered by id of `{ "id", "type", "documents", "chunks" }`, empty when the index holds no documents. `type` is one of `file`, `folder`, `confluence2md`, `confluence`, `github` or `jira`. A result carries the same `sourceId` and `sourceType`, and its `documentId` is prefixed with the source id.
 
 ### `eris.stats`
 
@@ -613,7 +613,7 @@ The suite builds the server and drives it over stdio. Offline end-to-end tests b
 - `eris.stats`: size, stored embedding identity, metadata coverage and the crawl timestamp; then `eris.facets`, including the document total for a page with several matching chunks;
 - a multi-source index (a Confluence corpus plus a folder of files): `eris.list_sources`, the `sources` filter and the `source` facet;
 - `get_document` and `get_section`: whole sections from a search hit, code-point paging, the `parentId` filter, and the errors for unknown ids and bad paging arguments;
-- provenance across all five source kinds (`file`, `folder`, `confluence2md`, `confluence`, `github`): `sourceId`, `sourceType`, `documentId`, `localPath` or `sourceUrl`/`canonicalUrl`, and `revision`, with grouping, sections, counts and pagination preserved;
+- provenance across all six source kinds (`file`, `folder`, `confluence2md`, `confluence`, `github`, `jira`): `sourceId`, `sourceType`, `documentId`, `localPath` or `sourceUrl`/`canonicalUrl`, and `revision`, with grouping, sections, counts and pagination preserved;
 - identical filenames from two GitHub branches, separated by the `sources` filter and read back by each document id;
 - a source-wide failure preserves the index, an isolated GitHub or Confluence failure removes only the failed item and a retry restores it, and a failed local read retains its last text (skipped on Windows, where a file cannot be made unreadable);
 - a zero-document GitHub checkpoint, the last removal and same-ID recovery, rebuild rollback, a scoped refresh that stays out of workspace statistics, and a retained local item across a rebuild;

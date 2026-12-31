@@ -81,6 +81,75 @@ func TestParseSourceSpecReadsAConfluenceSource(t *testing.T) {
 	}
 }
 
+func TestParseSourceSpecReadsAJiraSource(t *testing.T) {
+	source, err := ParseSourceSpec(" eng : jira = https://company.atlassian.net | project = ENG AND labels = \"needs triage\" ")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if source.ID != "eng" || source.Type != TypeJira {
+		t.Fatalf("source = %+v, want a jira source called eng", source)
+	}
+	if source.URL != "https://company.atlassian.net" {
+		t.Fatalf("url = %q, want the site", source.URL)
+	}
+	// Everything after the first "|" is the query, "=" signs, spaces and quotes included.
+	if want := `project = ENG AND labels = "needs triage"`; source.JQL != want {
+		t.Fatalf("jql = %q, want %q", source.JQL, want)
+	}
+	if source.Folder != "" || source.Repository != "" || len(source.Seeds) != 0 {
+		t.Fatalf("source = %+v, a jira source has no path, repository or seeds", source)
+	}
+
+	for _, spec := range []string{"eng:jira=", "eng:jira=https://company.atlassian.net", "eng:jira=|project = ENG", "eng:jira=https://company.atlassian.net|"} {
+		if _, err := ParseSourceSpec(spec); err == nil || !strings.Contains(err.Error(), "id:jira=<site URL>|<JQL>") {
+			t.Fatalf("ParseSourceSpec(%q) err = %v, want the expected form named", spec, err)
+		}
+	}
+}
+
+func TestNormalizeSourcesKeepsTheJiraQueryAndNormalizesTheSite(t *testing.T) {
+	const jql = `project = ENG AND summary ~ "login timeout"`
+	sources, err := NormalizeSources([]Source{{ID: "a", Type: TypeJira, URL: "  https://Company.Atlassian.net/  ", JQL: "  " + jql + "  "}})
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if sources[0].URL != "https://Company.Atlassian.net" {
+		t.Fatalf("url = %q, want the site root without the trailing slash", sources[0].URL)
+	}
+	if sources[0].JQL != jql {
+		t.Fatalf("jql = %q, want the query with its inner spacing kept", sources[0].JQL)
+	}
+}
+
+func TestNormalizeSourcesRejectsBadJiraInput(t *testing.T) {
+	cases := map[string]struct {
+		source Source
+		want   string
+	}{
+		"no url":                {Source{ID: "a", Type: TypeJira, JQL: "project = ENG"}, "needs a url"},
+		"no jql":                {Source{ID: "a", Type: TypeJira, URL: "https://company.atlassian.net"}, "needs a nonempty jql"},
+		"blank jql":             {Source{ID: "a", Type: TypeJira, URL: "https://company.atlassian.net", JQL: "   "}, "needs a nonempty jql"},
+		"http url":              {Source{ID: "a", Type: TypeJira, URL: "http://company.atlassian.net", JQL: "project = ENG"}, "not an https URL"},
+		"url with a path":       {Source{ID: "a", Type: TypeJira, URL: "https://company.atlassian.net/jira", JQL: "project = ENG"}, "site root"},
+		"url with credentials":  {Source{ID: "a", Type: TypeJira, URL: "https://user:pw@company.atlassian.net", JQL: "project = ENG"}, "credentials"},
+		"url with a query":      {Source{ID: "a", Type: TypeJira, URL: "https://company.atlassian.net?x=1", JQL: "project = ENG"}, "query"},
+		"jira with a path":      {Source{ID: "a", Type: TypeJira, URL: "https://company.atlassian.net", JQL: "project = ENG", Folder: "x"}, "no local path"},
+		"jira with a branch":    {Source{ID: "a", Type: TypeJira, URL: "https://company.atlassian.net", JQL: "project = ENG", Branch: "main"}, "no repository, branch or commit"},
+		"jira with seeds":       {Source{ID: "a", Type: TypeJira, URL: "https://company.atlassian.net", JQL: "project = ENG", Seeds: []string{"https://x"}}, "no crawl seeds"},
+		"folder with a url":     {Source{ID: "a", Type: TypeFolder, Folder: "x", URL: "https://company.atlassian.net"}, "no url or jql"},
+		"confluence with a jql": {Source{ID: "a", Type: TypeConfluence, Seeds: []string{"https://x"}, JQL: "project = ENG"}, "no url or jql"},
+		"github with a url":     {Source{ID: "a", Type: TypeGitHub, Repository: "o/r", Branch: "main", URL: "https://company.atlassian.net"}, "no url or jql"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := NormalizeSources([]Source{tc.source})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want one containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestNormalizeSourcesTrimsConfluenceSeeds(t *testing.T) {
 	sources, err := NormalizeSources([]Source{{ID: "a", Type: TypeConfluence, Seeds: []string{"  https://t.atlassian.net/wiki/spaces/S/pages/1  ", " "}}})
 	if err != nil {

@@ -93,7 +93,7 @@ func TestQueryCountsDocumentsPerSource(t *testing.T) {
 }
 
 func TestParseFacetsAcceptsSource(t *testing.T) {
-	dimensions, err := query.ParseFacets("space, source")
+	dimensions, err := query.ParseFacets("container, source")
 	if err != nil || len(dimensions) != 2 || dimensions[1] != query.FacetSource {
 		t.Fatalf("dimensions = %v, err = %v", dimensions, err)
 	}

@@ -164,14 +164,21 @@ func TestRunResultsCarryDocumentMetadata(t *testing.T) {
 	seedQueryDocs(t, database)
 
 	want := db.DocumentMetadata{
-		LastModifiedAt: "2026-01-01T00:00:00Z", CreatedAt: "2025-12-01T09:00:00Z", CrawledAt: "2026-01-02T08:00:00Z",
-		Version: 4, ParentID: "p1", Depth: 1, Host: "example.test", CreatedBy: "Grace Hopper", ModifiedBy: "Ada Lovelace",
-		LinksIn: 2, LinksOut: 3, Attachments: 1, Comments: 5,
+		LastModifiedAt: "2026-01-01T00:00:00Z", CreatedAt: "2025-12-01T09:00:00Z",
+		ParentID: "p1", Host: "example.test", CreatedBy: "Grace Hopper", ModifiedBy: "Ada Lovelace",
+		Attachments: 1, Comments: 5,
+		Attributes: map[string]any{
+			db.AttrDepth: json.Number("1"), db.AttrLinksIn: json.Number("2"), db.AttrLinksOut: json.Number("3"),
+			db.AttrCrawledAt: "2026-01-02T08:00:00Z",
+		},
 	}
-	runInModes(t, database, Request{Text: "banana banana yellow", TopK: 10, CandidateK: 10, Filters: db.SearchFilters{PageID: "p2"}},
+	runInModes(t, database, Request{Text: "banana banana yellow", TopK: 10, CandidateK: 10, Filters: db.SearchFilters{ExternalID: "p2"}},
 		func(t *testing.T, results []Result, _ int) {
-			if len(results) != 1 || results[0].Metadata != want {
+			if len(results) != 1 || !reflect.DeepEqual(results[0].Metadata, want) {
 				t.Fatalf("metadata = %+v, want %+v", results, want)
+			}
+			if results[0].Revision != "4" {
+				t.Fatalf("revision = %q, want the stored revision", results[0].Revision)
 			}
 		})
 }
@@ -194,6 +201,47 @@ func TestResultMetadataOmitsUnreportedValues(t *testing.T) {
 	}
 }
 
+// TestResultJSONKeysAreExact pins the result contract a client parses: the document identity
+// fields are camelCase, an empty container is omitted rather than sent as an empty string,
+// and metadata carrying only attributes still appears. Decoding into a map keeps key case,
+// where a struct decode would accept any casing.
+func TestResultJSONKeysAreExact(t *testing.T) {
+	encoded, err := json.Marshal(Result{ExternalID: "1001", ContainerKey: "ENG", Revision: "7"})
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		t.Fatalf("decode result: %v", err)
+	}
+	for _, key := range []string{"externalId", "containerKey", "revision"} {
+		if _, ok := object[key]; !ok {
+			t.Fatalf("result = %s, want the %q key", encoded, key)
+		}
+	}
+	for _, wrong := range []string{"ExternalID", "externalID", "ContainerKey", "containerkey", "pageId", "spaceKey"} {
+		if _, ok := object[wrong]; ok {
+			t.Fatalf("result = %s, want no %q key", encoded, wrong)
+		}
+	}
+
+	encoded, err = json.Marshal(Result{ExternalID: "1001"})
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	if strings.Contains(string(encoded), "containerKey") {
+		t.Fatalf("result = %s, want an empty container omitted", encoded)
+	}
+
+	encoded, err = json.Marshal(Result{Metadata: db.DocumentMetadata{Attributes: map[string]any{"isSeed": true}}})
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	if !strings.Contains(string(encoded), `"metadata":{"attributes":{"isSeed":true}}`) {
+		t.Fatalf("result = %s, want attributes alone to carry the metadata object", encoded)
+	}
+}
+
 func TestRunParentFilterKeepsDirectChildren(t *testing.T) {
 	database := setupQueryTestDB(t)
 	seedQueryDocs(t, database)
@@ -210,8 +258,8 @@ func TestRunParentFilterKeepsDirectChildren(t *testing.T) {
 		if len(results) != 1 {
 			t.Fatalf("expected only the direct child, got %d results", len(results))
 		}
-		if results[0].PageID != "p2" {
-			t.Fatalf("expected page p2 got %s", results[0].PageID)
+		if results[0].ExternalID != "p2" {
+			t.Fatalf("expected page p2 got %s", results[0].ExternalID)
 		}
 	})
 
@@ -480,7 +528,7 @@ func TestRunFacetsCountTheMatchingSetNotTheReturnedPage(t *testing.T) {
 		Mode:       "lexical",
 		TopK:       1,
 		CandidateK: 10,
-		Facets:     []string{FacetSpace, FacetAuthor},
+		Facets:     []string{FacetContainer, FacetAuthor},
 	})
 	if err != nil {
 		t.Fatalf("run query: %v", err)
@@ -490,8 +538,8 @@ func TestRunFacetsCountTheMatchingSetNotTheReturnedPage(t *testing.T) {
 	}
 
 	wantSpaces := map[string]int{"ENG": 2, "OPS": 1}
-	if !reflect.DeepEqual(response.Facets[FacetSpace], wantSpaces) {
-		t.Fatalf("space facets = %v, want %v", response.Facets[FacetSpace], wantSpaces)
+	if !reflect.DeepEqual(response.Facets[FacetContainer], wantSpaces) {
+		t.Fatalf("space facets = %v, want %v", response.Facets[FacetContainer], wantSpaces)
 	}
 
 	// p2 and p3 are touched by both people; p4 only by its creator and modifier, who
@@ -513,7 +561,7 @@ func TestRunFacetsCountInEveryMode(t *testing.T) {
 				Mode:       mode,
 				TopK:       10,
 				CandidateK: 10,
-				Facets:     []string{FacetSpace},
+				Facets:     []string{FacetContainer},
 			})
 			if err != nil {
 				t.Fatalf("run %s query: %v", mode, err)
@@ -527,7 +575,7 @@ func TestRunFacetsCountInEveryMode(t *testing.T) {
 			// Every seeded page has a space, so the buckets have to add up to the
 			// documents behind them instead of to the returned rows.
 			counted := 0
-			for _, count := range response.Facets[FacetSpace] {
+			for _, count := range response.Facets[FacetContainer] {
 				counted += count
 			}
 			if counted != len(documents) {
@@ -550,7 +598,7 @@ func TestRunFacetsAreOptInAndDoNotAffectRanking(t *testing.T) {
 		t.Fatalf("expected no facets unless they are requested, got %v", plain.Facets)
 	}
 
-	request.Facets = []string{FacetSpace, FacetAuthor}
+	request.Facets = []string{FacetContainer, FacetAuthor}
 	faceted, err := RunWithFacets(context.Background(), database, embeddingtest.New(8), request)
 	if err != nil {
 		t.Fatalf("run query with facets: %v", err)
@@ -799,9 +847,9 @@ func TestQueryResultsCarryTheIndexedRevision(t *testing.T) {
 	ctx := context.Background()
 
 	docs := []db.DocumentRecord{
-		{ID: "github/a", PageID: "a", Title: "GitHub Doc", SourceID: "github", SourceType: "github", LocalPath: "a.md", BlobSHA: "b6fc4c62", ContentHash: "h1"},
-		{ID: "wiki/b", PageID: "b", Title: "Wiki Doc", SourceID: "wiki", SourceType: "confluence", SpaceKey: "ENG", Version: 7, LastModifiedAt: "2026-01-01T00:00:00Z", ContentHash: "h2"},
-		{ID: "notes/c", PageID: "c", Title: "Local Doc", SourceID: "notes", SourceType: "folder", LocalPath: "c.md", LastModifiedAt: "2026-02-02T00:00:00Z", ContentHash: "h3"},
+		{ID: "github/a", ExternalID: "a", Title: "GitHub Doc", SourceID: "github", SourceType: "github", LocalPath: "a.md", Revision: "b6fc4c62", ContentHash: "h1"},
+		{ID: "wiki/b", ExternalID: "b", Title: "Wiki Doc", SourceID: "wiki", SourceType: "confluence", ContainerKey: "ENG", Revision: "7", LastModifiedAt: "2026-01-01T00:00:00Z", ContentHash: "h2"},
+		{ID: "notes/c", ExternalID: "c", Title: "Local Doc", SourceID: "notes", SourceType: "folder", LocalPath: "c.md", Revision: "2026-02-02T00:00:00Z", LastModifiedAt: "2026-02-02T00:00:00Z", ContentHash: "h3"},
 	}
 	for i, doc := range docs {
 		doc.Sections = []db.SectionRecord{{Text: "text " + doc.Title}}
@@ -857,10 +905,10 @@ func seedQueryDocs(t *testing.T, database *sql.DB) {
 		{
 			doc: db.DocumentRecord{
 				ID:             "p1",
-				PageID:         "p1",
+				ExternalID:     "p1",
 				Title:          "Alpha",
 				LocalPath:      "p1.md",
-				SpaceKey:       "ENG",
+				ContainerKey:   "ENG",
 				SourceURL:      "https://example.test/p1",
 				LastModifiedAt: "2026-01-01T00:00:00Z",
 				CreatedByName:  "Ada Lovelace",
@@ -872,10 +920,10 @@ func seedQueryDocs(t *testing.T, database *sql.DB) {
 		{
 			doc: db.DocumentRecord{
 				ID:             "p2",
-				PageID:         "p2",
+				ExternalID:     "p2",
 				Title:          "Banana",
 				LocalPath:      "p2.md",
-				SpaceKey:       "ENG",
+				ContainerKey:   "ENG",
 				SourceURL:      "https://example.test/p2",
 				CanonicalURL:   "https://example.test/pages/p2",
 				ParentID:       "p1",
@@ -883,25 +931,25 @@ func seedQueryDocs(t *testing.T, database *sql.DB) {
 				CreatedByName:  "Grace Hopper",
 				ModifiedByName: "Ada Lovelace",
 				CreatedAt:      "2025-12-01T09:00:00Z",
-				CrawledAt:      "2026-01-02T08:00:00Z",
-				Version:        4,
-				Depth:          1,
+				SourceType:     "confluence2md",
+				Revision:       "4",
 				Host:           "example.test",
-				LinkIn:         2,
-				LinkOut:        3,
 				Attachments:    1,
 				Comments:       5,
-				ContentHash:    "h2",
+				Attributes: map[string]any{
+					db.AttrDepth: 1, db.AttrLinksIn: 2, db.AttrLinksOut: 3, db.AttrCrawledAt: "2026-01-02T08:00:00Z",
+				},
+				ContentHash: "h2",
 			},
 			chunks: []db.ChunkRecord{{ID: "p2:000000", ChunkIndex: 0, Text: "banana banana yellow", ChunkHash: "c2"}},
 		},
 		{
 			doc: db.DocumentRecord{
 				ID:             "p3",
-				PageID:         "p3",
+				ExternalID:     "p3",
 				Title:          "Middle",
 				LocalPath:      "p3.md",
-				SpaceKey:       "ENG",
+				ContainerKey:   "ENG",
 				SourceURL:      "https://example.test/p3",
 				ParentID:       "p2",
 				LastModifiedAt: "2026-01-01T00:00:00Z",
@@ -920,10 +968,10 @@ func seedQueryDocs(t *testing.T, database *sql.DB) {
 			// distinguish and the page does not share the first space's author pair.
 			doc: db.DocumentRecord{
 				ID:             "p4",
-				PageID:         "p4",
+				ExternalID:     "p4",
 				Title:          "Orphan",
 				LocalPath:      "p4.md",
-				SpaceKey:       "OPS",
+				ContainerKey:   "OPS",
 				SourceURL:      "https://example.test/p4",
 				LastModifiedAt: "2026-01-01T00:00:00Z",
 				CreatedByName:  "Ada Lovelace",

@@ -59,10 +59,10 @@ type Result struct {
 	Rank         int    `json:"rank"`
 	ChunkID      string `json:"chunkId"`
 	DocumentID   string `json:"documentId"`
-	PageID       string `json:"pageId"`
+	ExternalID   string `json:"externalId"`
 	Title        string `json:"title"`
 	LocalPath    string `json:"localPath"`
-	SpaceKey     string `json:"spaceKey"`
+	ContainerKey string `json:"containerKey,omitempty"`
 	SourceID     string `json:"sourceId"`
 	SourceType   string `json:"sourceType"`
 	SourceURL    string `json:"sourceUrl"`
@@ -133,6 +133,11 @@ func RunWithFacets(ctx context.Context, database *sql.DB, provider embedding.Pro
 		return Response{}, nil
 	}
 	if err := ValidateSourceWeights(req.SourceWeights); err != nil {
+		return Response{}, err
+	}
+	// An attribute filter this index cannot evaluate is refused before a query vector is
+	// asked for, so a bad filter is reported as a filter problem and costs no provider call.
+	if err := db.ValidateAttributeFilter(req.Filters.Attributes); err != nil {
 		return Response{}, err
 	}
 
@@ -383,15 +388,15 @@ func fuseWithCandidates(req Request, lexical, vector []db.Candidate) ([]Result, 
 		r := &Result{
 			ChunkID:      c.ChunkID,
 			DocumentID:   c.DocumentID,
-			PageID:       c.PageID,
+			ExternalID:   c.ExternalID,
 			Title:        c.Title,
 			LocalPath:    c.LocalPath,
-			SpaceKey:     c.SpaceKey,
+			ContainerKey: c.ContainerKey,
 			SourceID:     c.SourceID,
 			SourceType:   c.SourceType,
 			SourceURL:    c.SourceURL,
 			CanonicalURL: c.CanonicalURL,
-			Revision:     db.IndexedRevision(c.BlobSHA, c.Version, c.LastModifiedAt),
+			Revision:     c.Revision,
 			ChunkText:    c.ChunkText,
 			ChunkIndex:   c.ChunkIndex,
 			Section:      c.Section,

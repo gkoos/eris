@@ -28,13 +28,15 @@ type metadataFile struct {
 // decoded; the crawler writes more, and unknown keys are ignored on purpose so a
 // newer crawler keeps working with an older indexer.
 type pageRecord struct {
-	ID                 string   `json:"id"`
-	Host               string   `json:"host"`
-	LocalPath          string   `json:"local_path"`
-	Title              string   `json:"title"`
-	SpaceKey           string   `json:"space_key"`
-	Version            int      `json:"version"`
-	Depth              int      `json:"depth"`
+	ID        string `json:"id"`
+	Host      string `json:"host"`
+	LocalPath string `json:"local_path"`
+	Title     string `json:"title"`
+	SpaceKey  string `json:"space_key"`
+	Version   int    `json:"version"`
+	// Depth is a pointer so a manifest that omits it stays distinguishable from one that
+	// reports a depth of zero: the stored attribute is absent only when the manifest is.
+	Depth              *int     `json:"depth"`
 	CrawledAt          string   `json:"crawled_at"`
 	CreatedAt          string   `json:"created_at"`
 	LastModifiedAt     string   `json:"last_modified_at"`

@@ -64,7 +64,7 @@ func TestUpsertDocumentWithChunksLifecycle(t *testing.T) {
 
 	doc := DocumentRecord{
 		ID:          "1",
-		PageID:      "1",
+		ExternalID:  "1",
 		Title:       "Doc",
 		LocalPath:   "doc.md",
 		ContentHash: "hash1",
@@ -114,7 +114,7 @@ func TestDeleteDocumentsNotIn(t *testing.T) {
 	for _, id := range []string{"1", "2"} {
 		_, _, err := UpsertDocumentWithChunks(ctx, database, DocumentRecord{
 			ID:          id,
-			PageID:      id,
+			ExternalID:  id,
 			Title:       "Doc",
 			LocalPath:   id + ".md",
 			ContentHash: "h" + id,
@@ -148,10 +148,10 @@ func TestSearchLexicalAndVectorWithFilters(t *testing.T) {
 
 	_, _, err = UpsertDocumentWithChunks(ctx, database, DocumentRecord{
 		ID:             "1",
-		PageID:         "1",
+		ExternalID:     "1",
 		Title:          "Alpha",
 		LocalPath:      "a.md",
-		SpaceKey:       "ENG",
+		ContainerKey:   "ENG",
 		SourceURL:      "https://example.test/1",
 		LastModifiedAt: "2026-01-10T00:00:00Z",
 		ContentHash:    "h1",
@@ -163,10 +163,10 @@ func TestSearchLexicalAndVectorWithFilters(t *testing.T) {
 
 	_, _, err = UpsertDocumentWithChunks(ctx, database, DocumentRecord{
 		ID:             "2",
-		PageID:         "2",
+		ExternalID:     "2",
 		Title:          "Beta",
 		LocalPath:      "b.md",
-		SpaceKey:       "OPS",
+		ContainerKey:   "OPS",
 		SourceURL:      "https://example.test/2",
 		LastModifiedAt: "2025-01-10T00:00:00Z",
 		ContentHash:    "h2",
@@ -213,7 +213,7 @@ func TestSearchLexicalAndVectorWithFilters(t *testing.T) {
 		t.Fatalf("expected no candidates for another embedding identity, got %d", len(mismatched))
 	}
 
-	filtered, err := SearchLexical(ctx, database, "banana", SearchFilters{Candidate: 5, SpaceKey: "OPS"})
+	filtered, err := SearchLexical(ctx, database, "banana", SearchFilters{Candidate: 5, ContainerKey: "OPS"})
 	if err != nil {
 		t.Fatalf("search lexical filtered: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestUpsertReembedsWhenIdentityChanges(t *testing.T) {
 
 	doc := DocumentRecord{
 		ID:          "1",
-		PageID:      "1",
+		ExternalID:  "1",
 		Title:       "Alpha",
 		LocalPath:   "a.md",
 		ContentHash: "h1",
@@ -309,10 +309,10 @@ func TestFetchChunkWindow(t *testing.T) {
 
 	_, _, err = UpsertDocumentWithChunks(ctx, database, DocumentRecord{
 		ID:             "doc",
-		PageID:         "doc",
+		ExternalID:     "doc",
 		Title:          "Doc",
 		LocalPath:      "doc.md",
-		SpaceKey:       "ENG",
+		ContainerKey:   "ENG",
 		SourceURL:      "https://example.test/doc",
 		LastModifiedAt: "2026-01-01T00:00:00Z",
 		ContentHash:    "h-doc",

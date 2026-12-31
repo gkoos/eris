@@ -108,16 +108,17 @@ type queryPayload struct {
 	} `json:"results"`
 	Request struct {
 		Filters struct {
-			Spaces         []string `json:"Spaces"`
-			Host           string   `json:"Host"`
-			Author         string   `json:"Author"`
-			CreatedBy      string   `json:"CreatedBy"`
-			ModifiedBy     string   `json:"ModifiedBy"`
-			DepthMin       *int     `json:"DepthMin"`
-			DepthMax       *int     `json:"DepthMax"`
-			SeedOnly       bool     `json:"SeedOnly"`
-			HasAttachments bool     `json:"HasAttachments"`
-			UpdatedSince   string   `json:"UpdatedSince"`
+			Containers     []string       `json:"Containers"`
+			Host           string         `json:"Host"`
+			Author         string         `json:"Author"`
+			CreatedBy      string         `json:"CreatedBy"`
+			ModifiedBy     string         `json:"ModifiedBy"`
+			DepthMin       *int           `json:"DepthMin"`
+			DepthMax       *int           `json:"DepthMax"`
+			SeedOnly       bool           `json:"SeedOnly"`
+			HasAttachments bool           `json:"HasAttachments"`
+			UpdatedSince   string         `json:"UpdatedSince"`
+			Attributes     map[string]any `json:"Attributes"`
 		} `json:"Filters"`
 	} `json:"request"`
 }
@@ -183,8 +184,8 @@ func TestQueryMetadataFiltersNarrowResults(t *testing.T) {
 		want int
 	}{
 		"no filters":               {nil, 3},
-		"space":                    {[]string{"--space", "ENG"}, 1},
-		"repeated space":           {[]string{"--space", "OPS", "--space", "ENG"}, 3},
+		"space":                    {[]string{"--container", "ENG"}, 1},
+		"repeated space":           {[]string{"--container", "OPS", "--container", "ENG"}, 3},
 		"host":                     {[]string{"--host", "b.test"}, 1},
 		"author either role":       {[]string{"--author", "grace hopper"}, 2},
 		"created by":               {[]string{"--created-by", "ada lovelace"}, 2},
@@ -194,7 +195,7 @@ func TestQueryMetadataFiltersNarrowResults(t *testing.T) {
 		"seed only":                {[]string{"--seed-only"}, 1},
 		"has attachments":          {[]string{"--has-attachments"}, 2},
 		"updated since a wide age": {[]string{"--updated-since", "3650d"}, 3},
-		"page id":                  {[]string{"--page-id", "2"}, 1},
+		"page id":                  {[]string{"--external-id", "2"}, 1},
 	}
 
 	for name, tc := range cases {
@@ -238,7 +239,7 @@ func TestQueryEchoesActiveMetadataFilters(t *testing.T) {
 
 	payload := decodeQueryPayload(t, captureStdout(t, func() {
 		args := []string{"query", "--db", dbPath, "--q", "shared", "--mode", "lexical", "--json",
-			"--space", "OPS", "--host", "a.test", "--author", "Ada Lovelace",
+			"--container", "OPS", "--host", "a.test", "--author", "Ada Lovelace",
 			"--depth-min", "1", "--depth-max", "3", "--seed-only", "--has-attachments", "--updated-since", "30d"}
 		if exit := app.Run(args); exit != exitCodeOK {
 			t.Fatalf("query exit code: %d", exit)
@@ -246,8 +247,8 @@ func TestQueryEchoesActiveMetadataFilters(t *testing.T) {
 	}))
 
 	filters := payload.Request.Filters
-	if len(filters.Spaces) != 1 || filters.Spaces[0] != "OPS" || filters.Host != "a.test" {
-		t.Fatalf("filters = %+v, want the space and host echoed", filters)
+	if len(filters.Containers) != 1 || filters.Containers[0] != "OPS" || filters.Host != "a.test" {
+		t.Fatalf("filters = %+v, want the container and host echoed", filters)
 	}
 	if filters.Author != "Ada Lovelace" || !filters.SeedOnly || !filters.HasAttachments {
 		t.Fatalf("filters = %+v, want the author and the boolean filters echoed", filters)
@@ -263,24 +264,79 @@ func TestQueryEchoesActiveMetadataFilters(t *testing.T) {
 func TestQueryRejectsInvalidMetadataFilters(t *testing.T) {
 	app := newTestApp(t)
 
-	cases := map[string][]string{
-		"negative depth minimum": {"query", "--q", "x", "--depth-min", "-2"},
-		"negative depth maximum": {"query", "--q", "x", "--depth-max", "-5"},
-		"inverted depth range":   {"query", "--q", "x", "--depth-min", "5", "--depth-max", "2"},
-		"unparsable age":         {"query", "--q", "x", "--updated-since", "whenever"},
+	cases := map[string]struct {
+		args []string
+		want string
+	}{
+		"negative depth minimum": {[]string{"query", "--q", "x", "--depth-min", "-2"}, "depth"},
+		"negative depth maximum": {[]string{"query", "--q", "x", "--depth-max", "-5"}, "depth"},
+		"inverted depth range":   {[]string{"query", "--q", "x", "--depth-min", "5", "--depth-max", "2"}, "depth"},
+		"unparsable age":         {[]string{"query", "--q", "x", "--updated-since", "whenever"}, "updated-since"},
+		// Two objects, a bare null and an array are all refused: a filter this flag cannot
+		// read must not quietly become no filter at all.
+		"attribute second object": {[]string{"query", "--q", "x", "--attributes", `{"depth":1} {"isSeed":true}`}, "single JSON object"},
+		"attribute null":          {[]string{"query", "--q", "x", "--attributes", "null"}, "not null"},
+		"attribute array":         {[]string{"query", "--q", "x", "--attributes", "[1]"}, "must be a JSON object"},
+		"attribute null value":    {[]string{"query", "--q", "x", "--attributes", `{"depth":null}`}, "null is not a filter value"},
 	}
 
-	for name, args := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			stderr := captureStderr(t, func() {
-				if exit := app.Run(args); exit != exitCodeInvalidUsage {
+				if exit := app.Run(tc.args); exit != exitCodeInvalidUsage {
 					t.Fatalf("exit code = %d, want %d", exit, exitCodeInvalidUsage)
 				}
 			})
-			if !strings.Contains(stderr, "depth") && !strings.Contains(stderr, "updated-since") {
-				t.Fatalf("stderr = %q, want an explanation of the rejected flag", stderr)
+			if !strings.Contains(stderr, tc.want) {
+				t.Fatalf("stderr = %q, want it to mention %q", stderr, tc.want)
 			}
 		})
+	}
+}
+
+// TestQueryEchoesAttributeFiltersAsAnObject pins the echoed key: the request block is a dump
+// of the Go filter struct, so the attribute filter echoes as "Attributes" beside the other
+// field names, and its value is the JSON object the caller supplied. The payload is decoded
+// into maps here so the keys are compared exactly as they were written.
+func TestQueryEchoesAttributeFiltersAsAnObject(t *testing.T) {
+	dir := t.TempDir()
+	writeFilterCorpus(t, dir)
+
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	app := newTestApp(t)
+
+	captureStdout(t, func() {
+		if exit := app.Run([]string{"index", dir, "--db", dbPath, "--json"}); exit != exitCodeOK {
+			t.Fatalf("index exit code: %d", exit)
+		}
+	})
+
+	output := captureStdout(t, func() {
+		args := []string{"query", "--db", dbPath, "--q", "shared", "--mode", "lexical", "--json",
+			"--attributes", `{"depth":1}`}
+		if exit := app.Run(args); exit != exitCodeOK {
+			t.Fatalf("query exit code: %d", exit)
+		}
+	})
+
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(output), &payload); err != nil {
+		t.Fatalf("decode query output %q: %v", output, err)
+	}
+	request, _ := payload["request"].(map[string]any)
+	filters, _ := request["Filters"].(map[string]any)
+	if filters == nil {
+		t.Fatalf("request = %v, want the Filters block", request)
+	}
+	if _, lower := filters["attributes"]; lower {
+		t.Fatalf("filters = %v, want the Go field name Attributes, not a lowercase key", filters)
+	}
+	attributes, _ := filters["Attributes"].(map[string]any)
+	if attributes["depth"] != float64(1) {
+		t.Fatalf("filters = %v, want the attribute filter echoed under Attributes", filters)
+	}
+	if payload["count"] != float64(1) {
+		t.Fatalf("count = %v, want the one page that reports depth 1", payload["count"])
 	}
 }
 

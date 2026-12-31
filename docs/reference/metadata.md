@@ -29,24 +29,34 @@ For a Confluence export, Eris merges two inputs per page.
 
 Derived values:
 
-- `link_in` and `link_out` are the lengths of `incoming_links` and `outgoing_links`.
-- `attachment_count` and `comment_count` prefer the JSON record and fall back to the
-  front matter.
-- `is_seed` comes from `seed_page_ids`; when a crawler writes no seed list, the front
+- `linksIn` and `linksOut` are the lengths of `incoming_links` and `outgoing_links`.
+- `attachments` and `comments` prefer the JSON record and fall back to the front matter.
+- `isSeed` comes from `seed_page_ids`; when a manifest writes no seed list, the front
   matter's `is_seed` is used instead.
+- `revision` is the page `version` while it is positive, otherwise `last_modified_at`.
+- `canonical_url` is the JSON value, falling back to the front matter.
 
-A crawler that omits a field leaves it at its zero value. Zero therefore means "not
-reported" as often as it means "none", which is why every metadata filter is opt-in and
-why `--depth-min 1` is the documented way to exclude seed pages.
+Presence is kept for the crawl-only values. `depth` is stored only when the manifest
+writes it (a reported `0` is a depth; an omitted key is no depth at all), and `linksIn`
+/ `linksOut` only when the manifest writes the list (an empty list is a reported `0`).
+A manifest that never wrote a value leaves the attribute **absent** rather than storing a
+zero, so `--depth-min 0` and `--depth-max N` match only pages that report a depth, and
+`--seed-only` only pages that report seed membership.
 
 ## What is stored
 
-`documents` has one column per stored value (all `NOT NULL` with an empty or zero default):
-`canonical_url`, `host`, `created_at`, `crawled_at`, `version`, `depth`, `parent_id`,
-`created_by_name`, `modified_by_name`, `is_seed`, `link_in`, `link_out`,
-`attachment_count`, `comment_count`, plus `metadata_hash`. Indexes cover `space_key`,
-`page_id`, `last_modified_at`, `host`, `depth`, `is_seed` and the two author columns
-(case-insensitive).
+`documents` stores the common metadata in its own columns (`canonical_url`, `host`,
+`created_at`, `parent_id`, `created_by_name`, `modified_by_name`, `attachment_count`,
+`comment_count`, `last_modified_at`), the normalized document fields (`external_id`,
+`container_key`, `revision`), and the connector attributes as one JSON object in
+`attributes_json` (`'{}'` when there are none), plus `metadata_hash`. Indexes cover
+`container_key`, `external_id`, `last_modified_at`, `host` and the two author columns
+(case-insensitive); no index is created for an individual attribute.
+
+The crawl attributes are `depth`, `isSeed`, `linksIn`, `linksOut` and `crawledAt`, the
+same keys in both crawl modes, so a direct crawl and an export of the same page store the
+same values. A direct crawl always knows all five except a crawl time; an export stores
+only what its manifest reported.
 
 The [source_state table](../contributors/storage.md#data-model) holds the latest committed result of each source, including crawl timestamps when present. Eris derives the corpus summary at read time.
 
@@ -55,9 +65,10 @@ when the crawler stored one, and omits the field when it did not. `sourceUrl` is
 unchanged, so a caller that wants the page the crawler considered authoritative no longer
 has to reconstruct it.
 
-The other stored values come back in each result's `metadata` object. Zero and empty
-values are omitted, because the index cannot tell "not reported" from a reported zero;
-see the [output reference](output.md#document-metadata).
+The other stored values come back in each result's `metadata` object, with the connector
+attributes under `metadata.attributes`. Empty values are omitted, because the index cannot
+tell "not reported" from a reported zero; see the
+[output reference](output.md#document-metadata).
 
 ### Freshness and coverage
 
@@ -69,9 +80,11 @@ see the [output reference](output.md#document-metadata).
   `crawlCompletedAt` later than `indexedAt` means the crawl finished after indexing started. Refresh after the export settles.
 - **How much metadata does it hold?** The `metadata` block counts the pages carrying each
   value: `withAuthors`, `withLinks`, `withAttachments`, `withComments`, `seeds`, `nested`
-  (pages below the seed level) and the number of distinct `hosts`. Zero means "none, or
-  the crawler did not report it", so compare the counts with the crawler output before
-  reading anything into a filter that matches nothing.
+  (pages below the seed level) and the number of distinct `hosts`. The link, seed and
+  nested counts read the crawl attributes and count only the crawl sources
+  (`confluence`, `confluence2md`), so an ordinary connector attribute cannot be counted as
+  crawl metadata. Zero means "none, or the crawler did not report it", so compare the
+  counts with the crawler output before reading anything into a filter that matches nothing.
 
 ```text
 metadata: authors=3 links=0 attachments=2 comments=0 seeds=1 nested=2 hosts=2
@@ -84,14 +97,16 @@ Use `stats --source ID` to inspect one committed result. Use `stats --fail-if-st
 
 `chunks_fts` indexes `text`, `title` and `section`, where `section` is the heading
 breadcrumb the chunk sits under (`Deployment > Rollback`). Headings inside fenced code
-blocks are content, so they neither split a section nor enter the breadcrumb. Page id
-and space key are **not** indexed: they are filters, and indexing them made a space key
-match every page in that space.
+blocks are content, so they neither split a section nor enter the breadcrumb. External id
+and container are **not** indexed: they are filters, and indexing them made a container key
+match every page in that container.
 
 After a change to heading detection or chunk boundaries, rebuild to populate the new breadcrumbs even for files whose text has not changed.
 
 `metadata_hash` fingerprints every stored metadata value, including the ones that also
-feed the search index (title, space, URL, dates), so a run can distinguish three cases.
+feed the search index (title, container, URLs, dates) and the connector attributes, so a
+run can distinguish three cases. The revision is compared separately, so a revision-only
+change still reaches the stored row.
 
 ## How a run decides what to do
 
@@ -102,7 +117,7 @@ feed the search index (title, space, URL, dates), so a run can distinguish three
 | unchanged | unchanged | complete | nothing (`skipped`) |
 | unchanged | changed or not | incomplete | full rewrite, so the missing vectors are recreated |
 
-If a title or space used in the embedding context changes, Eris regenerates vectors even when the body is unchanged. Other metadata-only updates avoid provider calls. When only the title moved, the title
+If a title or container used in the embedding context changes, Eris regenerates vectors even when the body is unchanged (the context option is still called `space`; it carries the document's container). Other metadata-only updates, including an attribute addition, change or removal, avoid provider calls. When only the title moved, the title
 copy in the full-text index is updated in the same transaction, so the new name is
 searchable immediately. Index output counts those pages separately:
 
@@ -137,23 +152,41 @@ passed changes nothing:
 
 | flag | JSON key | meaning |
 | --- | --- | --- |
-| `--space <key>` (repeatable) | `Spaces` | any of these `space_key` values |
+| `--container <key>` (repeatable) | `Containers` | any of these `container_key` values: a Confluence space key, a Jira project key, a future container. The multi-value list wins over a single `--container` |
 | `--source <id>` (repeatable) | `Sources` | any of these source ids, the ones the index was built with (`--source id=folder` or `sources:`) |
-| `--page-id <id>` | `PageID` | one page |
+| `--external-id <id>` | `ExternalID` | the source's own document id, such as a page id, matched exactly: a relative file path keeps any leading or trailing spaces |
+| `--attributes <json>` | `Attributes` | exact attribute matches, see below |
 | `--parent <id>` | `ParentID` | the direct children of one page; a page with no parent id never matches. A recursive subtree filter is not part of this flag |
-| `--host <host>` | `Host` | one crawled site; matters when a corpus spans hosts, where space keys can repeat |
+| `--host <host>` | `Host` | one crawled site; matters when a corpus spans hosts, where container keys can repeat |
 | `--author <name>` | `Author` | creator *or* last modifier, case-insensitive |
 | `--created-by <name>` | `CreatedBy` | creator only |
 | `--modified-by <name>` | `ModifiedBy` | last modifier only |
-| `--depth-min N` | `DepthMin` | crawl depth at least N; `1` excludes seed pages |
-| `--depth-max N` | `DepthMax` | crawl depth at most N |
-| `--seed-only` | `SeedOnly` | only the pages the crawl started from |
+| `--depth-min N` | `DepthMin` | crawl depth at least N; `1` excludes seed pages. Crawl sources only, see below |
+| `--depth-max N` | `DepthMax` | crawl depth at most N. Crawl sources only |
+| `--seed-only` | `SeedOnly` | only the pages the crawl started from. Crawl sources only |
 | `--has-attachments` | `HasAttachments` | pages that carry at least one attachment |
 | `--from` / `--to` | `FromDate` / `ToDate` | `last_modified_at` bounds (`YYYY-MM-DD`) |
 | `--updated-since 30d` | `UpdatedSince` | `last_modified_at` within an age: `30d`, `2w`, `12h`, `90m`; resolved to a timestamp before the query runs |
 
 Filters are applied in SQL, so they narrow the candidate set before ranking, and they
 appear in the echoed `request.Filters` block of JSON output.
+
+**The crawl filters read the crawl attributes.** `--depth-min`, `--depth-max` and
+`--seed-only` match a document of a crawl source (`confluence`, `confluence2md`) that
+reports the attribute: a missing depth matches no bound, a reported depth `0` is a valid
+depth for its own bounds, and `--seed-only` needs a reported `isSeed: true`. A local,
+GitHub or depth-less export document therefore never matches a depth bound, where it used
+to count as depth 0. This is a change from earlier versions and is listed in the
+[compatibility reference](compatibility.md).
+
+**Exact attribute filtering.** `--attributes '{"statusCategory":"done","priority":1}'`
+keeps documents whose `metadata.attributes` match every supplied key. Keys are top-level,
+literal and case-sensitive; values are strings, numbers or booleans, compared as the JSON
+type they are: `true`, `1` and `"1"` never match each other, while `1` and `1.0` are the
+same number. A missing or null attribute matches nothing, and arrays or objects cannot be
+filtered (they can still be stored and returned). The MCP argument `attributes` is the
+same JSON object. Unlike the crawl filters, attribute filtering is not restricted to one
+source type: it reads any attribute any connector stored.
 
 ### Result ranking
 
@@ -182,7 +215,7 @@ of the result set afterwards, never the scores:
 | --- | --- |
 | `--max-per-page N` | at most N chunks of the same document in the ranked list; `0` (default) means unlimited |
 | `--group document` | one result per page instead of one per chunk |
-| `--facets space,author,source` | per-bucket document counts for the matching set |
+| `--facets container,author,source` | per-bucket document counts for the matching set |
 
 The cap is applied after fusion and priors and before `--top-k`, so the slots a long page
 would have taken with near-duplicate passages go to other documents, and `total` counts
@@ -195,22 +228,22 @@ page score (ties keep the existing chunk-id order), and `chunkCount`, the number
 page's chunks that matched. `total` counts documents in this mode, `--max-per-page` is a
 no-op because a page is already represented once, and the result remains deterministic.
 
-`--facets space,author` answers "what does this search actually touch". Counts are
+`--facets container,author` answers "what does this search actually touch". Counts are
 documents, not chunks: a page with five matching chunks counts once. They describe the
 whole matching set of the retrieval window, not the returned page, so a `--top-k 1`
 request still reports the full shape of what matched; they never change ranking, scores or
 `total`, and the block is omitted entirely when the flag is not passed. Author buckets
 follow `--author`: a page counts for its creator and for its last modifier, so filtering
 by a person and faceting on authors agree. An empty value (a page the crawler reported no
-space or author for) adds no bucket. Author names are grouped case-insensitively under the
-first spelling seen, because `--author` matches that way; space keys keep their exact
-spelling, because `--space` is case-sensitive.
+container or author for) adds no bucket. Author names are grouped case-insensitively under
+the first spelling seen, because `--author` matches that way; container keys keep their
+exact spelling, because `--container` is case-sensitive.
 
 Each retrieval channel contributes up to `--candidate-k` chunks (default 50). Hybrid search can merge two different sets of hits. Facets count distinct documents across the resulting candidates. Raise the per-channel limit to widen the counted pool.
 
 ```sh
 eris query --db ./eris.db --q "rotate secrets" \
-  --facets space,author --candidate-k 500
+  --facets container,author --candidate-k 500
 ```
 
 Counting every row the filters admit would make vector and hybrid facets report the
@@ -231,10 +264,15 @@ eris query --db ./eris.db --q "rotate secrets" \
 | prior | value | meaning |
 | --- | --- | --- |
 | `recency` | `1 / (1 + age / half-life)` over `last_modified_at` | a page touched recently ranks above an equally relevant stale one; `--recency-half-life` (default `180d`) is the age at which the value halves |
-| `authority` | `log1p(link_in) / log1p(10)`, capped at 1 | often-linked pages are hubs |
-| `seed` | `1` for a page in `seed_page_ids`, else `0` | the crawl's entry points |
-| `depth` | `1 / (1 + depth)` | shallower pages sit closer to an entry point |
+| `authority` | `log1p(linksIn) / log1p(10)`, capped at 1 | often-linked pages are hubs |
+| `seed` | `1` for a page that reports `isSeed: true`, else `0` | the crawl's entry points |
+| `depth` | `1 / (1 + depth)` for a reported depth | shallower pages sit closer to an entry point |
 | `richness` | `min(1, (attachments + comments) / 5)` | pages with more material attached or discussed |
+
+`authority`, `seed` and `depth` read the crawl attributes and only for the crawl sources
+(`confluence`, `confluence2md`). A document that reports no depth carries no depth signal —
+it used to read as depth zero and take the largest boost — and an attribute another
+connector happens to store under the same name is not read as crawl metadata.
 
 How they act:
 
@@ -259,15 +297,20 @@ How they act:
 
 ## Schema versioning and rebuilds
 
-This build writes SQLite schema 4. Eris checks `PRAGMA user_version` on reads and writes. If a rebuild is required, the writer prepares a replacement alongside the live database and publishes it after the build succeeds. See [upgrade actions](compatibility.md#choose-an-upgrade-action).
+This build writes SQLite schema 5, which stores the normalized document fields (`external_id`, `container_key`, `revision`) and the connector attributes in `attributes_json` instead of the old per-field columns. Eris checks `PRAGMA user_version` on reads and writes and refuses an older schema: **an existing index has to be rebuilt once from its original sources** (`eris index <folder> --rebuild`, or the rebuild action in Sludge). No migration is performed, and an older index cannot supply retained items to the new one. If a rebuild is required, the writer prepares a replacement alongside the live database and publishes it after the build succeeds. See [upgrade actions](compatibility.md#choose-an-upgrade-action).
 
 ## Troubleshooting
 
 - **A metadata filter returns nothing.** Check that the crawler actually wrote the
-  field: `depth`, `host`, `version` and the link lists come only from `metadata.json`,
-  and an older crawler may not write them. Compare with the same query without filters.
+  field: the crawl attributes come only from `metadata.json` or the direct crawl, and an
+  older crawler may not write them. Compare with the same query without filters.
 - **`--depth-min 1` hides my main pages.** Depth 0 is the seed level, so those pages are
   excluded on purpose.
+- **`--depth-max` hides my folder and GitHub documents.** A depth bound matches only a
+  crawl document that reports a depth; no other source type does.
+- **An attribute filter matches nothing although the page looks right.** Values are
+  compared as their JSON type: a stored `1` does not match `"1"` or `true`, and keys are
+  case-sensitive.
 - **`--author` finds nothing although the page lists an author.** Matching is
   case-insensitive but exact otherwise, including punctuation, and it compares display
   names: a crawl that failed name resolution keeps account ids instead.

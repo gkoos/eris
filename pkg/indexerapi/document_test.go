@@ -2,8 +2,12 @@ package indexerapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/gkoos/eris/internal/db"
@@ -24,9 +28,10 @@ func seedDocumentIndex(t *testing.T) string {
 	}
 
 	doc := db.DocumentRecord{
-		ID: "docs/1", PageID: "1", Title: "Café", SourceID: "docs", SourceType: "confluence", LocalPath: "1.md",
-		SpaceKey: "ENG", Version: 4, ParentID: "0", ContentHash: "h",
-		Content: "intro\n\n# Größe\n\nnaïve",
+		ID: "docs/1", ExternalID: "1", Title: "Café", SourceID: "docs", SourceType: "confluence", LocalPath: "1.md",
+		ContainerKey: "ENG", Revision: "4", ParentID: "0", ContentHash: "h",
+		Attributes: map[string]any{db.AttrDepth: 1, "status": "Done"},
+		Content:    "intro\n\n# Größe\n\nnaïve",
 		Sections: []db.SectionRecord{
 			{Index: 0, Text: "intro"},
 			{Index: 1, Breadcrumb: "Größe", Text: "# Größe\n\nnaïve"},
@@ -49,11 +54,14 @@ func TestGetDocumentReturnsContentSectionsAndMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get document: %v", err)
 	}
-	if doc.ID != "docs/1" || doc.Title != "Café" || doc.Metadata.Version != 4 || doc.Metadata.ParentID != "0" {
+	if doc.ID != "docs/1" || doc.Title != "Café" || doc.ExternalID != "1" || doc.ContainerKey != "ENG" || doc.Metadata.ParentID != "0" {
 		t.Fatalf("document info = %+v", doc.DocumentInfo)
 	}
+	if doc.Metadata.Attributes["status"] != "Done" {
+		t.Fatalf("attributes = %v, want the stored connector attributes", doc.Metadata.Attributes)
+	}
 	if doc.Revision != "4" {
-		t.Fatalf("revision = %q, want the page version 4", doc.Revision)
+		t.Fatalf("revision = %q, want the stored revision", doc.Revision)
 	}
 	if doc.Chars != 21 {
 		t.Fatalf("chars = %d, want 21 code points", doc.Chars)
@@ -76,6 +84,46 @@ func TestGetSectionReturnsOneWholeSection(t *testing.T) {
 	}
 	if section.Document.Revision != "4" {
 		t.Fatalf("section document revision = %q, want 4", section.Document.Revision)
+	}
+}
+
+// TestDocumentInfoJSONKeysAreExact pins the document contract served by the Go API and the
+// MCP document tools. Decoding into a map keeps each key's case, where a struct decode would
+// accept any casing and hide a rename that never happened.
+func TestDocumentInfoJSONKeysAreExact(t *testing.T) {
+	doc, err := GetDocument(context.Background(), seedDocumentIndex(t), "docs/1")
+	if err != nil {
+		t.Fatalf("get document: %v", err)
+	}
+
+	encoded, err := json.Marshal(doc.DocumentInfo)
+	if err != nil {
+		t.Fatalf("marshal document info: %v", err)
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		t.Fatalf("decode document info: %v", err)
+	}
+
+	keys := make([]string, 0, len(object))
+	for key := range object {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	want := []string{
+		"containerKey", "documentId", "externalId", "localPath", "metadata", "revision", "sourceId", "sourceType", "title",
+	}
+	if !reflect.DeepEqual(keys, want) {
+		t.Fatalf("document keys = %v, want %v", keys, want)
+	}
+
+	// A document without a container omits the field instead of sending an empty string.
+	encoded, err = json.Marshal(DocumentInfo{ID: "notes/1", ExternalID: "1", Title: "Notes"})
+	if err != nil {
+		t.Fatalf("marshal document info: %v", err)
+	}
+	if strings.Contains(string(encoded), "containerKey") {
+		t.Fatalf("document = %s, want an empty container omitted", encoded)
 	}
 }
 

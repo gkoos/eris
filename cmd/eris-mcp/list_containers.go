@@ -13,11 +13,11 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
-// listSpacesTool registers eris.list_spaces, which lets a model discover the
-// spaces an index contains instead of guessing space keys for filters.
-func listSpacesTool(s *server.MCPServer, name string) {
+// listContainersTool registers eris.list_containers, which lets a model discover the
+// containers an index contains instead of guessing container keys for filters.
+func listContainersTool(s *server.MCPServer, name string) {
 	tool := mcp.NewTool(name,
-		mcp.WithDescription("List the Confluence space keys present in a local SQLite index"),
+		mcp.WithDescription("List the container keys present in a local SQLite index, such as the Confluence space keys the documents belong to"),
 		mcp.WithString("dbPath",
 			mcp.Description("Optional path to SQLite DB. Defaults to ERIS_DB, then the configuration file, then eris.db"),
 		),
@@ -29,7 +29,7 @@ func listSpacesTool(s *server.MCPServer, name string) {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		spaces, err := listSpaces(ctx, effectiveDBPath)
+		containers, err := listContainers(ctx, effectiveDBPath)
 		if err != nil {
 			return mcp.NewToolResultError(withBusyGuidance(err.Error(), err)), nil
 		}
@@ -38,20 +38,20 @@ func listSpacesTool(s *server.MCPServer, name string) {
 			"schemaVersion": schemaVersion,
 			"tool":          name,
 			"dbPath":        effectiveDBPath,
-			"count":         len(spaces),
-			"spaces":        spaces,
+			"count":         len(containers),
+			"containers":    containers,
 		}
 		b, _ := json.MarshalIndent(payload, "", "  ")
 		return mcp.NewToolResultText(string(b)), nil
 	})
 }
 
-// listSpaces returns every distinct space key in the index, sorted. Sources without
-// spaces, such as a folder of plain files, contribute none.
-func listSpaces(ctx context.Context, dbPath string) ([]string, error) {
+// listContainers returns every distinct container key in the index, sorted. Sources without
+// containers, such as a folder of plain files, contribute none.
+func listContainers(ctx context.Context, dbPath string) ([]string, error) {
 	trimmed := strings.TrimSpace(dbPath)
 	if trimmed == "" {
-		return nil, fmt.Errorf("list_spaces requires a non-empty --db path")
+		return nil, fmt.Errorf("list_containers requires a non-empty --db path")
 	}
 
 	absPath, err := filepath.Abs(trimmed)
@@ -60,15 +60,15 @@ func listSpaces(ctx context.Context, dbPath string) ([]string, error) {
 	}
 
 	// Refuse a missing file before opening it: sqlite would create an empty database,
-	// which hides a mistyped path behind an empty space list.
+	// which hides a mistyped path behind an empty container list.
 	if _, err := os.Stat(absPath); err != nil {
 		return nil, fmt.Errorf("open index %s: %v; build one with: eris index <folder>", absPath, err)
 	}
 
-	spaces, err := indexerapi.Spaces(ctx, absPath)
+	containers, err := indexerapi.Containers(ctx, absPath)
 	if err != nil {
-		return nil, fmt.Errorf("read spaces from %s: %w", absPath, err)
+		return nil, fmt.Errorf("read containers from %s: %w", absPath, err)
 	}
 
-	return spaces, nil
+	return containers, nil
 }

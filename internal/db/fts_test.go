@@ -53,10 +53,10 @@ func TestSearchLexicalAcceptsPunctuationAndReservedWords(t *testing.T) {
 
 	seedSearchDocument(t, database, DocumentRecord{
 		ID:             "1",
-		PageID:         "1",
+		ExternalID:     "1",
 		Title:          "Release train",
 		LocalPath:      "a.md",
-		SpaceKey:       "ENG",
+		ContainerKey:   "ENG",
 		SourceURL:      "https://example.test/1",
 		LastModifiedAt: "2026-01-10T00:00:00Z",
 		ContentHash:    "h1",
@@ -103,12 +103,12 @@ func TestSearchLexicalRanksTitleMatchesFirst(t *testing.T) {
 	// The first document carries the query in its title, the second only in its
 	// body text; the title match has to come first.
 	seedSearchDocument(t, database, DocumentRecord{
-		ID: "1", PageID: "1", Title: "Rollback runbook", LocalPath: "a.md", SpaceKey: "ENG",
+		ID: "1", ExternalID: "1", Title: "Rollback runbook", LocalPath: "a.md", ContainerKey: "ENG",
 		SourceURL: "https://example.test/1", LastModifiedAt: "2026-01-10T00:00:00Z", ContentHash: "h1",
 	}, ChunkRecord{ID: "1:000000", ChunkIndex: 0, Text: "steps to undo a deployment", ChunkHash: "c1"})
 
 	seedSearchDocument(t, database, DocumentRecord{
-		ID: "2", PageID: "2", Title: "Deployment notes", LocalPath: "b.md", SpaceKey: "ENG",
+		ID: "2", ExternalID: "2", Title: "Deployment notes", LocalPath: "b.md", ContainerKey: "ENG",
 		SourceURL: "https://example.test/2", LastModifiedAt: "2026-01-11T00:00:00Z", ContentHash: "h2",
 	}, ChunkRecord{ID: "2:000000", ChunkIndex: 0, Text: "how to perform a rollback", ChunkHash: "c2"})
 

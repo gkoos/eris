@@ -50,6 +50,8 @@ On a rebuild, publication to the work database and replacement of the live datab
 
 ## Changing the schema
 
-The current version is 4 in `PRAGMA user_version`. `Migrate` initialises an empty unversioned database and accepts the current version. It refuses other existing schemas. `Verify` checks compatibility on reads. Neither the release tag nor CLI JSON version determines SQLite compatibility.
+The current version is 5 in `PRAGMA user_version`. `Migrate` initialises an empty unversioned database and accepts the current version. It refuses other existing schemas. `Verify` checks compatibility on reads. Neither the release tag nor CLI JSON version determines SQLite compatibility.
+
+Schema 5 stores the normalized document fields (`external_id`, `container_key`, `revision`) and the connector attributes as one JSON object in `attributes_json`, replacing the per-field `page_id`, `space_key`, `blob_sha`, `version`, `depth`, `is_seed`, `link_in`, `link_out` and `crawled_at` columns. The crawl filters, the crawl priors and the coverage report read the attributes through `json_each` on the bound key and type, and only for the crawl source types.
 
 For a schema change, update initialisation and all affected reads, writes, retained-document copies, FTS cleanup and test fixtures. Decide whether a rebuild is required and document the upgrade path. Test both older and newer schema refusals, rollback and a failed file swap using [rebuild tests](../../internal/db/rebuild_test.go) and [atomic indexing tests](../../internal/service/atomic_index_test.go).

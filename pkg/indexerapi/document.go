@@ -11,8 +11,9 @@ import (
 	"github.com/gkoos/eris/internal/db"
 )
 
-// DocumentMetadata is the crawler metadata a document carries. Every field is omitted at
-// its zero value, because the index cannot tell "not reported" from a reported zero.
+// DocumentMetadata is the metadata a document carries: its common metadata fields and the
+// connector attributes object. Every field is omitted at its zero value, because the index
+// cannot tell "not reported" from a reported zero.
 type DocumentMetadata = db.DocumentMetadata
 
 // ErrDocumentNotFound and ErrSectionNotFound are returned (wrapped) for an id or section
@@ -24,12 +25,13 @@ var (
 
 // DocumentInfo identifies a stored document.
 type DocumentInfo struct {
-	ID           string `json:"documentId"`
-	PageID       string `json:"pageId"`
-	Title        string `json:"title"`
-	SourceID     string `json:"sourceId"`
-	SourceType   string `json:"sourceType"`
-	SpaceKey     string `json:"spaceKey,omitempty"`
+	ID         string `json:"documentId"`
+	ExternalID string `json:"externalId"`
+	Title      string `json:"title"`
+	SourceID   string `json:"sourceId"`
+	SourceType string `json:"sourceType"`
+	// ContainerKey is the document's container: a Confluence space key, a Jira project key.
+	ContainerKey string `json:"containerKey,omitempty"`
 	LocalPath    string `json:"localPath"`
 	SourceURL    string `json:"sourceUrl,omitempty"`
 	CanonicalURL string `json:"canonicalUrl,omitempty"`
@@ -121,21 +123,21 @@ func GetSection(ctx context.Context, dbPath string, documentID string, sectionIn
 func documentInfo(doc db.DocumentRecord) DocumentInfo {
 	return DocumentInfo{
 		ID:           doc.ID,
-		PageID:       doc.PageID,
+		ExternalID:   doc.ExternalID,
 		Title:        doc.Title,
 		SourceID:     doc.SourceID,
 		SourceType:   doc.SourceType,
-		SpaceKey:     doc.SpaceKey,
+		ContainerKey: doc.ContainerKey,
 		LocalPath:    doc.LocalPath,
 		SourceURL:    doc.SourceURL,
 		CanonicalURL: doc.CanonicalURL,
-		Revision:     db.IndexedRevision(doc.BlobSHA, doc.Version, doc.LastModifiedAt),
+		Revision:     doc.Revision,
 		Metadata:     doc.Metadata(),
 	}
 }
 
 // withReadDatabase takes the shared lock, opens the index and checks its schema, as
-// Spaces and Stats do, so a rebuild in progress reads as ErrBusy.
+// Containers and Stats do, so a rebuild in progress reads as ErrBusy.
 func withReadDatabase(ctx context.Context, dbPath string, command string, read func(*sql.DB) error) error {
 	dbPath = strings.TrimSpace(dbPath)
 	if dbPath == "" {

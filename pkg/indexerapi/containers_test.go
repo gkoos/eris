@@ -10,8 +10,8 @@ import (
 	"github.com/gkoos/eris/internal/db"
 )
 
-func TestSpacesListsDistinctNonEmptyKeysSorted(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "spaces.db")
+func TestContainersListsDistinctNonEmptyKeysSorted(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "containers.db")
 	seedStatsIndex(t, dbPath)
 
 	database, err := db.Open(dbPath)
@@ -20,8 +20,8 @@ func TestSpacesListsDistinctNonEmptyKeysSorted(t *testing.T) {
 	}
 	// A second page in ENG and a page without a space must not change the list.
 	for _, doc := range []db.DocumentRecord{
-		{ID: "p3", PageID: "p3", Title: "Gamma", LocalPath: "p3.md", SpaceKey: "ENG", ContentHash: "h3"},
-		{ID: "p4", PageID: "p4", Title: "Notes", LocalPath: "p4.md", SpaceKey: "", ContentHash: "h4"},
+		{ID: "p3", ExternalID: "p3", Title: "Gamma", LocalPath: "p3.md", ContainerKey: "ENG", ContentHash: "h3"},
+		{ID: "p4", ExternalID: "p4", Title: "Notes", LocalPath: "p4.md", ContainerKey: "", ContentHash: "h4"},
 	} {
 		if _, _, err := db.UpsertDocumentWithChunks(context.Background(), database, doc, nil, ""); err != nil {
 			t.Fatalf("seed %s: %v", doc.ID, err)
@@ -29,17 +29,17 @@ func TestSpacesListsDistinctNonEmptyKeysSorted(t *testing.T) {
 	}
 	_ = database.Close()
 
-	got, err := Spaces(context.Background(), dbPath)
+	got, err := Containers(context.Background(), dbPath)
 	if err != nil {
-		t.Fatalf("Spaces: %v", err)
+		t.Fatalf("Containers: %v", err)
 	}
 	if want := []string{"ENG", "OPS"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("spaces = %v, want %v", got, want)
+		t.Fatalf("containers = %v, want %v", got, want)
 	}
 }
 
-func TestSpacesIsEmptyNotNilWithoutSpaces(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "nospaces.db")
+func TestContainersIsEmptyNotNilWithoutSpaces(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "nocontainers.db")
 	database, err := db.Open(dbPath)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
@@ -49,13 +49,13 @@ func TestSpacesIsEmptyNotNilWithoutSpaces(t *testing.T) {
 	}
 	_ = database.Close()
 
-	got, err := Spaces(context.Background(), dbPath)
+	got, err := Containers(context.Background(), dbPath)
 	if err != nil || got == nil || len(got) != 0 {
-		t.Fatalf("spaces = %v, err = %v, want an empty non-nil list", got, err)
+		t.Fatalf("containers = %v, err = %v, want an empty non-nil list", got, err)
 	}
 }
 
-func TestSpacesReportsBusyWhileARebuildHoldsTheLock(t *testing.T) {
+func TestContainersReportsBusyWhileARebuildHoldsTheLock(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "busy.db")
 	seedStatsIndex(t, dbPath)
 
@@ -65,16 +65,16 @@ func TestSpacesReportsBusyWhileARebuildHoldsTheLock(t *testing.T) {
 	}
 	defer func() { _ = lock.Release() }()
 
-	if _, err := Spaces(context.Background(), dbPath); !errors.Is(err, ErrBusy) {
+	if _, err := Containers(context.Background(), dbPath); !errors.Is(err, ErrBusy) {
 		t.Fatalf("error = %v, want ErrBusy", err)
 	}
 }
 
-func TestSpacesRejectsAnEmptyDBPathAndAnUnreadableIndex(t *testing.T) {
-	if _, err := Spaces(context.Background(), " "); err == nil {
+func TestContainersRejectsAnEmptyDBPathAndAnUnreadableIndex(t *testing.T) {
+	if _, err := Containers(context.Background(), " "); err == nil {
 		t.Fatal("an empty path must be an error")
 	}
-	if _, err := Spaces(context.Background(), filepath.Join(t.TempDir(), "absent.db")); err == nil {
+	if _, err := Containers(context.Background(), filepath.Join(t.TempDir(), "absent.db")); err == nil {
 		t.Fatal("a file that holds no index must be an error")
 	}
 }

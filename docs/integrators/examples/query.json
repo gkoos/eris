@@ -39,8 +39,8 @@
       "source"
     ],
     "Filters": {
-      "SpaceKey": "",
-      "PageID": "",
+      "ContainerKey": "",
+      "ExternalID": "",
       "FromDate": "",
       "ToDate": "",
       "Candidate": 0
@@ -54,10 +54,9 @@
       "rank": 1,
       "chunkId": "policy/policy.txt:000000",
       "documentId": "policy/policy.txt",
-      "pageId": "policy.txt",
+      "externalId": "policy.txt",
       "title": "policy",
       "localPath": "policy.txt",
-      "spaceKey": "",
       "sourceId": "policy",
       "sourceType": "file",
       "sourceUrl": "",
@@ -76,6 +75,6 @@
       }
     }
   ],
-  "schemaVersion": "1",
+  "schemaVersion": "2",
   "total": 2
 }

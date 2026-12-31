@@ -136,25 +136,25 @@ func TestBlobSHARoundTripsThroughTheDocumentRow(t *testing.T) {
 
 	doc, chunks := documentWithSections("repo/README.md", "repo", "hello")
 	doc.SourceType = "github"
-	doc.BlobSHA = "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0"
+	doc.Revision = "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0"
 	if _, _, err := UpsertDocumentWithChunks(ctx, database, doc, chunks, ""); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 
 	var got string
-	if err := database.QueryRowContext(ctx, `SELECT blob_sha FROM documents WHERE id = ?`, doc.ID).Scan(&got); err != nil || got != doc.BlobSHA {
-		t.Fatalf("blob sha = %q, %v, want %q", got, err, doc.BlobSHA)
+	if err := database.QueryRowContext(ctx, `SELECT revision FROM documents WHERE id = ?`, doc.ID).Scan(&got); err != nil || got != doc.Revision {
+		t.Fatalf("revision = %q, %v, want %q", got, err, doc.Revision)
 	}
 
-	doc.BlobSHA = "0123456789abcdef0123456789abcdef01234567"
+	doc.Revision = "0123456789abcdef0123456789abcdef01234567"
 	doc.Content, doc.ContentHash = "changed", "h-changed"
 	doc.Sections = []SectionRecord{{Text: "changed"}}
 	chunks = []ChunkRecord{{ID: chunks[0].ID, ChunkIndex: 0, Text: "changed", ChunkHash: "c-changed"}}
 	if _, _, err := UpsertDocumentWithChunks(ctx, database, doc, chunks, ""); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if err := database.QueryRowContext(ctx, `SELECT blob_sha FROM documents WHERE id = ?`, doc.ID).Scan(&got); err != nil || got != doc.BlobSHA {
-		t.Fatalf("blob sha after update = %q, %v, want %q", got, err, doc.BlobSHA)
+	if err := database.QueryRowContext(ctx, `SELECT revision FROM documents WHERE id = ?`, doc.ID).Scan(&got); err != nil || got != doc.Revision {
+		t.Fatalf("blob sha after update = %q, %v, want %q", got, err, doc.Revision)
 	}
 }
 
@@ -163,12 +163,12 @@ func TestUnchangedTextStillRecordsANewBlobSHAAndClearsPartial(t *testing.T) {
 	ctx := context.Background()
 
 	doc, chunks := documentWithSections("repo/README.md", "repo", "hello")
-	doc.BlobSHA, doc.Partial = "aaaa", true
+	doc.Revision, doc.Partial = "aaaa", true
 	if _, _, err := UpsertDocumentWithChunks(ctx, database, doc, chunks, ""); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 
-	doc.BlobSHA, doc.Partial = "bbbb", false
+	doc.Revision, doc.Partial = "bbbb", false
 	status, _, err := UpsertDocumentWithChunks(ctx, database, doc, chunks, "")
 	if err != nil || status != "metadata" {
 		t.Fatalf("status = %q, %v, want a metadata update", status, err)
@@ -176,8 +176,8 @@ func TestUnchangedTextStillRecordsANewBlobSHAAndClearsPartial(t *testing.T) {
 
 	var sha string
 	var partial bool
-	if err := database.QueryRowContext(ctx, `SELECT blob_sha, partial FROM documents WHERE id = ?`, doc.ID).Scan(&sha, &partial); err != nil || sha != "bbbb" || partial {
-		t.Fatalf("blob sha = %q, partial = %v, %v, want bbbb and cleared", sha, partial, err)
+	if err := database.QueryRowContext(ctx, `SELECT revision, partial FROM documents WHERE id = ?`, doc.ID).Scan(&sha, &partial); err != nil || sha != "bbbb" || partial {
+		t.Fatalf("revision = %q, partial = %v, %v, want bbbb and cleared", sha, partial, err)
 	}
 }
 

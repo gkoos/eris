@@ -278,31 +278,40 @@ func confluenceDocument(source Source, key string, page *confluence.Page, isSeed
 		crawledAt = page.CrawledAt.UTC().Format(time.RFC3339)
 	}
 
+	// The crawl always knows how far from a seed a page was reached, whether it is a seed
+	// and how many links it has in and out, so these attributes are always present for a
+	// directly crawled page. A page whose crawl time is unset reports none.
+	attributes := map[string]any{
+		AttrDepth:    page.Depth,
+		AttrIsSeed:   isSeed,
+		AttrLinksIn:  incoming,
+		AttrLinksOut: len(page.Links.All()),
+	}
+	if crawledAt != "" {
+		attributes[AttrCrawledAt] = crawledAt
+	}
+
 	return DocumentInput{
-		ID:          docID,
-		PageID:      key,
-		SourceID:    source.ID,
-		SourceType:  source.Type,
-		Title:       page.Title,
-		SpaceKey:    page.SpaceKey,
-		SourceURL:   page.SourceURL,
-		ModifiedAt:  page.LastModifiedAt,
-		ContentHash: ContentHash(clean),
+		ID:           docID,
+		ExternalID:   key,
+		SourceID:     source.ID,
+		SourceType:   source.Type,
+		Title:        page.Title,
+		ContainerKey: page.SpaceKey,
+		SourceURL:    page.SourceURL,
+		CanonicalURL: page.CanonicalURL,
+		ModifiedAt:   page.LastModifiedAt,
+		ContentHash:  ContentHash(clean),
+		Revision:     pageVersionRevision(page.Version, page.LastModifiedAt),
 		Metadata: Metadata{
 			Host:           page.Host,
-			CanonicalURL:   page.CanonicalURL,
-			Version:        page.Version,
-			Depth:          page.Depth,
 			ParentID:       parentID,
 			CreatedAt:      page.CreatedAt,
-			CrawledAt:      crawledAt,
 			CreatedByName:  page.AuthorName,
 			ModifiedByName: page.VersionAuthorName,
-			IsSeed:         isSeed,
-			LinkIn:         incoming,
-			LinkOut:        len(page.Links.All()),
 			Attachments:    len(page.Attachments),
 			Comments:       page.CommentCount,
+			Attributes:     attributes,
 		},
 		Content:  clean,
 		Sections: sectionInputs(sections),

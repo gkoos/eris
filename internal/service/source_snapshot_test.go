@@ -75,7 +75,7 @@ func snapshotSource(t *testing.T, dbPath string, sourceID string, queryWords ...
 		}
 	}
 
-	collect(&snap.Documents, `SELECT id, page_id, source_type, title, local_path, content_hash, metadata_hash, content
+	collect(&snap.Documents, `SELECT id, external_id, source_type, title, local_path, content_hash, metadata_hash, content
 		FROM documents WHERE source_id = ? ORDER BY id`, func(rows interface{ Scan(...any) error }) (string, error) {
 		var id, pageID, sourceType, title, localPath, contentHash, metadataHash, content string
 		err := rows.Scan(&id, &pageID, &sourceType, &title, &localPath, &contentHash, &metadataHash, &content)

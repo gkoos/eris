@@ -41,6 +41,12 @@ func TestParsePriors(t *testing.T) {
 	}
 }
 
+// crawlCandidate is a candidate from a crawl source whose crawl attributes are what the
+// store returns. The crawl priors read these attributes, and only for a crawl source.
+func crawlCandidate(attributes map[string]any) db.Candidate {
+	return db.Candidate{SourceType: "confluence2md", Attributes: attributes}
+}
+
 func TestPriorValues(t *testing.T) {
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
 	halfLife := 180 * 24 * time.Hour
@@ -55,16 +61,22 @@ func TestPriorValues(t *testing.T) {
 		"recency of a future timestamp":   {PriorRecency, db.Candidate{LastModifiedAt: "2027-01-01T00:00:00Z"}, 1},
 		"recency without a timestamp":     {PriorRecency, db.Candidate{}, 0},
 		"recency with a broken timestamp": {PriorRecency, db.Candidate{LastModifiedAt: "yesterday"}, 0},
-		"authority without links":         {PriorAuthority, db.Candidate{LinkIn: 0}, 0},
-		"authority at the cap":            {PriorAuthority, db.Candidate{LinkIn: authorityLinkCap}, 1},
-		"authority beyond the cap":        {PriorAuthority, db.Candidate{LinkIn: 400}, 1},
-		"seed page":                       {PriorSeed, db.Candidate{IsSeed: true}, 1},
-		"not a seed page":                 {PriorSeed, db.Candidate{}, 0},
-		"depth zero":                      {PriorDepth, db.Candidate{Depth: 0}, 1},
-		"depth two":                       {PriorDepth, db.Candidate{Depth: 2}, 1.0 / 3.0},
-		"richness at the cap":             {PriorRichness, db.Candidate{Attachments: 3, Comments: 2}, 1},
-		"richness below the cap":          {PriorRichness, db.Candidate{Attachments: 2}, 0.4},
-		"richness without extras":         {PriorRichness, db.Candidate{}, 0},
+		"authority without links":         {PriorAuthority, crawlCandidate(map[string]any{db.AttrLinksIn: 0}), 0},
+		"authority at the cap":            {PriorAuthority, crawlCandidate(map[string]any{db.AttrLinksIn: authorityLinkCap}), 1},
+		"authority beyond the cap":        {PriorAuthority, crawlCandidate(map[string]any{db.AttrLinksIn: 400}), 1},
+		"authority on another source":     {PriorAuthority, db.Candidate{SourceType: "folder", Attributes: map[string]any{db.AttrLinksIn: 5}}, 0},
+		"seed page":                       {PriorSeed, crawlCandidate(map[string]any{db.AttrIsSeed: true}), 1},
+		"not a seed page":                 {PriorSeed, crawlCandidate(map[string]any{db.AttrIsSeed: false}), 0},
+		"seed on another source":          {PriorSeed, db.Candidate{SourceType: "folder", Attributes: map[string]any{db.AttrIsSeed: true}}, 0},
+		"depth zero":                      {PriorDepth, crawlCandidate(map[string]any{db.AttrDepth: 0}), 1},
+		"depth two":                       {PriorDepth, crawlCandidate(map[string]any{db.AttrDepth: 2}), 1.0 / 3.0},
+		"no reported depth":               {PriorDepth, crawlCandidate(map[string]any{}), 0},
+		// A document that reports no depth is not at depth zero: it used to read as zero
+		// and take the largest boost.
+		"depth on another source": {PriorDepth, db.Candidate{SourceType: "folder", Attributes: map[string]any{db.AttrDepth: 0}}, 0},
+		"richness at the cap":     {PriorRichness, db.Candidate{Attachments: 3, Comments: 2}, 1},
+		"richness below the cap":  {PriorRichness, db.Candidate{Attachments: 2}, 0.4},
+		"richness without extras": {PriorRichness, db.Candidate{}, 0},
 	}
 
 	for name, tc := range cases {
@@ -133,9 +145,9 @@ func TestApplyPriorsIsBoundedMultiplicativeAndExplained(t *testing.T) {
 	}
 
 	combined := map[string]*Result{"1:000000": {ChunkID: "1:000000", Fused: 0.5}}
-	candidates := map[string]db.Candidate{
-		"1:000000": {ChunkID: "1:000000", IsSeed: true, LastModifiedAt: "2026-03-24T12:00:00Z"},
-	}
+	seed := crawlCandidate(map[string]any{db.AttrIsSeed: true})
+	seed.ChunkID, seed.LastModifiedAt = "1:000000", "2026-03-24T12:00:00Z"
+	candidates := map[string]db.Candidate{"1:000000": seed}
 
 	applyPriors(config, combined, candidates)
 
@@ -201,8 +213,8 @@ func TestFuseReordersWithinThePriorBound(t *testing.T) {
 
 func TestFuseWithoutPriorsLeavesScoresUntouched(t *testing.T) {
 	candidates := []db.Candidate{
-		{ChunkID: "a", LexicalScoreRaw: 10, IsSeed: true, Depth: 0},
-		{ChunkID: "b", LexicalScoreRaw: 4, Depth: 3},
+		{ChunkID: "a", LexicalScoreRaw: 10, SourceType: "confluence2md", Attributes: map[string]any{db.AttrIsSeed: true, db.AttrDepth: 0}},
+		{ChunkID: "b", LexicalScoreRaw: 4, SourceType: "confluence2md", Attributes: map[string]any{db.AttrDepth: 3}},
 	}
 
 	plain := fuse(Request{Mode: "lexical"}, candidates, nil)
@@ -224,9 +236,9 @@ func TestFuseAppliesPriorsDeterministically(t *testing.T) {
 		Priors: PriorConfig{Priors: []Prior{PriorSeed, PriorDepth, PriorRichness}, Strength: 0.15},
 	}
 	candidates := []db.Candidate{
-		{ChunkID: "a", LexicalScoreRaw: 8, Depth: 2, Attachments: 1},
-		{ChunkID: "b", LexicalScoreRaw: 8, Depth: 1, Comments: 4},
-		{ChunkID: "c", LexicalScoreRaw: 8, IsSeed: true, Depth: 0},
+		{ChunkID: "a", LexicalScoreRaw: 8, SourceType: "confluence2md", Attachments: 1, Attributes: map[string]any{db.AttrDepth: 2}},
+		{ChunkID: "b", LexicalScoreRaw: 8, SourceType: "confluence2md", Comments: 4, Attributes: map[string]any{db.AttrDepth: 1}},
+		{ChunkID: "c", LexicalScoreRaw: 8, SourceType: "confluence2md", Attributes: map[string]any{db.AttrIsSeed: true, db.AttrDepth: 0}},
 	}
 
 	first := fuse(request, candidates, nil)

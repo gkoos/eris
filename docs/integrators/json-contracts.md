@@ -11,16 +11,16 @@ Use `--json` for the final result. Capture stdout, stderr and the exit code sepa
 | Arguments after `eris` | `command` | Version | Example and distinguishing fields |
 | --- | --- | --- | --- |
 | `index --progress --attempt-id job-17` | `index` | `"2"` | [Index](examples/index.json) has `sources`, `documents`, `embedding` and `dbStats` |
-| `stats` | `stats` | `"1"` | [Aggregate](examples/stats.json) has `stats` |
-| `stats --source team` | `stats` | `"1"` | [Latest commit](examples/source.json) has `source` |
-| `query --q deployment --group document --facets source --limit 1 --explain` | `query` | `"1"` | [Search](examples/query.json) has `results`, `request`, `count`, `total` and `pagination` |
-| `document --id team/deploy.txt` | `document` | `"1"` | [Whole document](examples/document.json) has `document.content` and `document.sections` |
-| `document --id team/deploy.txt --section 0` | `document` | `"1"` | [Section](examples/section.json) has `section.text` and `section.document` |
-| `index --rebuild-init` | `rebuild-init` | `"1"` | [Initialise](examples/init.json) reports `replaced` |
+| `stats` | `stats` | `"2"` | [Aggregate](examples/stats.json) has `stats` |
+| `stats --source team` | `stats` | `"2"` | [Latest commit](examples/source.json) has `source` |
+| `query --q deployment --group document --facets source --limit 1 --explain` | `query` | `"2"` | [Search](examples/query.json) has `results`, `request`, `count`, `total` and `pagination` |
+| `document --id team/deploy.txt` | `document` | `"2"` | [Whole document](examples/document.json) has `document.content` and `document.sections` |
+| `document --id team/deploy.txt --section 0` | `document` | `"2"` | [Section](examples/section.json) has `section.text` and `section.document` |
+| `index --rebuild-init` | `rebuild-init` | `"2"` | [Initialise](examples/init.json) reports `replaced` |
 | `index --only team --staged --attempt-id job-18` | `index` | `"2"` | [Fill](examples/staged.json) sets `staged` and `scoped` |
-| `index --rebuild-publish` | `rebuild-publish` | `"1"` | [Publish](examples/publish.json) lists `sources` |
-| `index --rebuild-discard` | `rebuild-discard` | `"1"` | [Discard](examples/discard.json) reports `discarded` |
-| `index --remove-source policy` | `remove-source` | `"1"` | [Removal](examples/remove.json) identifies the source and remaining document count |
+| `index --rebuild-publish` | `rebuild-publish` | `"2"` | [Publish](examples/publish.json) lists `sources` |
+| `index --rebuild-discard` | `rebuild-discard` | `"2"` | [Discard](examples/discard.json) reports `discarded` |
+| `index --remove-source policy` | `remove-source` | `"2"` | [Removal](examples/remove.json) identifies the source and remaining document count |
 
 These are independent examples. Publication requires a fill for **both** sources. Discard acts on an existing replacement. Removal changes the live collection. Follow the [operation sequence](source-lifecycle.md) when reproducing them.
 
@@ -34,7 +34,7 @@ $code = $LASTEXITCODE
 if ($code -ne 0) { throw "Source lookup failed ($code)" }
 $reply = ($raw -join "`n") | ConvertFrom-Json -ErrorAction Stop
 if ($reply.command -cne 'stats' -or $reply.schemaVersion -isnot [string] -or
-    $reply.schemaVersion -cne '1' -or $reply.source.sourceId -cne 'team') {
+    $reply.schemaVersion -cne '2' -or $reply.source.sourceId -cne 'team') {
   throw 'Unexpected source response'
 }
 if ($reply.source.attemptId -cne 'job-17') { throw 'Reconcile attempt' }

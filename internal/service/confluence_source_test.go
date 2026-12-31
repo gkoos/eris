@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,46 @@ import (
 	"github.com/gkoos/eris/internal/embedding/embeddingtest"
 	"github.com/gkoos/eris/internal/indexer"
 )
+
+// crawlNumber reads a numeric crawl attribute a stored document reports.
+func crawlNumber(t *testing.T, doc db.DocumentRecord, key string) int64 {
+	t.Helper()
+
+	number, ok := doc.Attributes[key].(json.Number)
+	if !ok {
+		t.Fatalf("document %s reports no numeric %s attribute: %v", doc.ID, key, doc.Attributes)
+	}
+	value, err := number.Int64()
+	if err != nil {
+		t.Fatalf("document %s attribute %s: %v", doc.ID, key, err)
+	}
+
+	return value
+}
+
+// crawlFlag reads a boolean crawl attribute a stored document reports.
+func crawlFlag(t *testing.T, doc db.DocumentRecord, key string) bool {
+	t.Helper()
+
+	value, ok := doc.Attributes[key].(bool)
+	if !ok {
+		t.Fatalf("document %s reports no boolean %s attribute: %v", doc.ID, key, doc.Attributes)
+	}
+
+	return value
+}
+
+// crawlText reads a string crawl attribute a stored document reports.
+func crawlText(t *testing.T, doc db.DocumentRecord, key string) string {
+	t.Helper()
+
+	value, ok := doc.Attributes[key].(string)
+	if !ok {
+		t.Fatalf("document %s reports no text %s attribute: %v", doc.ID, key, doc.Attributes)
+	}
+
+	return value
+}
 
 func readConfluenceDocument(t *testing.T, dbPath string, documentID string) db.DocumentRecord {
 	t.Helper()
@@ -60,7 +101,8 @@ func TestConfluenceFirstScanIndexesPagesAndMetadata(t *testing.T) {
 
 	host := strings.TrimPrefix(api.server.URL, "http://")
 	root := readConfluenceDocument(t, dbPath, "conf/"+host+"/1001")
-	if root.Title != "Getting Started" || root.Host != host || root.SpaceKey != confluenceTestSpace || !root.IsSeed || root.Depth != 0 || root.Version != 1 {
+	if root.Title != "Getting Started" || root.Host != host || root.ContainerKey != confluenceTestSpace ||
+		!crawlFlag(t, root, db.AttrIsSeed) || crawlNumber(t, root, db.AttrDepth) != 0 || root.Revision != "1" {
 		t.Fatalf("root = %+v", root)
 	}
 	if !strings.HasSuffix(root.SourceURL, "/wiki/pages/viewpage.action?pageId=1001") || root.CanonicalURL != root.SourceURL {
@@ -69,8 +111,8 @@ func TestConfluenceFirstScanIndexesPagesAndMetadata(t *testing.T) {
 	if root.CreatedByName != "Ada Lovelace" || root.ModifiedByName != "Ada Lovelace" {
 		t.Fatalf("authors = %q / %q", root.CreatedByName, root.ModifiedByName)
 	}
-	if root.LinkOut != 1 || root.LinkIn != 0 || root.Comments != 1 {
-		t.Fatalf("counts = in %d out %d comments %d", root.LinkIn, root.LinkOut, root.Comments)
+	if crawlNumber(t, root, db.AttrLinksOut) != 1 || crawlNumber(t, root, db.AttrLinksIn) != 0 || root.Comments != 1 {
+		t.Fatalf("counts = in %d out %d comments %d", crawlNumber(t, root, db.AttrLinksIn), crawlNumber(t, root, db.AttrLinksOut), root.Comments)
 	}
 	for _, want := range []string{"# Getting Started", "## Comments", "A helpful note from Grace"} {
 		if !strings.Contains(root.Content, want) {
@@ -82,7 +124,7 @@ func TestConfluenceFirstScanIndexesPagesAndMetadata(t *testing.T) {
 	}
 
 	child := readConfluenceDocument(t, dbPath, "conf/"+host+"/1002")
-	if child.IsSeed || child.Depth != 1 || child.LinkIn != 1 {
+	if crawlFlag(t, child, db.AttrIsSeed) || crawlNumber(t, child, db.AttrDepth) != 1 || crawlNumber(t, child, db.AttrLinksIn) != 1 {
 		t.Fatalf("child = %+v", child)
 	}
 	if countResults(t, dbPath, "Install") == 0 {
@@ -110,10 +152,10 @@ func TestConfluencePagesKeepTheirOwnSpaceKey(t *testing.T) {
 		t.Fatalf("index: %v", err)
 	}
 	host := strings.TrimPrefix(api.server.URL, "http://")
-	if got := readConfluenceDocument(t, dbPath, "conf/"+host+"/1001").SpaceKey; got != "DOCS" {
+	if got := readConfluenceDocument(t, dbPath, "conf/"+host+"/1001").ContainerKey; got != "DOCS" {
 		t.Fatalf("seed page space = %q, want DOCS", got)
 	}
-	if got := readConfluenceDocument(t, dbPath, "conf/"+host+"/1002").SpaceKey; got != "OPS" {
+	if got := readConfluenceDocument(t, dbPath, "conf/"+host+"/1002").ContainerKey; got != "OPS" {
 		t.Fatalf("cross-space page space = %q, want OPS", got)
 	}
 }
@@ -128,7 +170,7 @@ func TestConfluenceUnchangedRescanSkipsWrites(t *testing.T) {
 		t.Fatalf("first index: %v", err)
 	}
 	host := strings.TrimPrefix(api.server.URL, "http://")
-	before := readConfluenceDocument(t, dbPath, "conf/"+host+"/1001").CrawledAt
+	before := crawlText(t, readConfluenceDocument(t, dbPath, "conf/"+host+"/1001"), db.AttrCrawledAt)
 
 	// A later crawl stamps a new crawl time on every page.
 	time.Sleep(1100 * time.Millisecond)
@@ -140,8 +182,8 @@ func TestConfluenceUnchangedRescanSkipsWrites(t *testing.T) {
 		t.Fatalf("second index = inserted %d updated %d metadata %d skipped %d, want both pages skipped",
 			second.Inserted, second.Updated, second.MetadataUpdates, second.Skipped)
 	}
-	if after := readConfluenceDocument(t, dbPath, "conf/"+host+"/1001").CrawledAt; after != before {
-		t.Fatalf("crawled_at = %q, want the stored %q kept", after, before)
+	if after := crawlText(t, readConfluenceDocument(t, dbPath, "conf/"+host+"/1001"), db.AttrCrawledAt); after != before {
+		t.Fatalf("crawledAt = %q, want the stored %q kept", after, before)
 	}
 }
 
@@ -550,13 +592,20 @@ func TestConfluenceDirectIndexMatchesAnExportOfTheSamePage(t *testing.T) {
 			t.Fatalf("section %d = %+v, export %+v", i, direct.Sections[i], exported.Sections[i])
 		}
 	}
-	if direct.Title != exported.Title || direct.SpaceKey != exported.SpaceKey || direct.Host != exported.Host ||
+	if direct.Title != exported.Title || direct.ContainerKey != exported.ContainerKey || direct.Host != exported.Host ||
 		direct.SourceURL != exported.SourceURL || direct.CanonicalURL != exported.CanonicalURL ||
-		direct.Version != exported.Version || direct.Depth != exported.Depth ||
+		direct.Revision != exported.Revision ||
 		direct.CreatedAt != exported.CreatedAt || direct.LastModifiedAt != exported.LastModifiedAt ||
 		direct.CreatedByName != exported.CreatedByName || direct.ModifiedByName != exported.ModifiedByName ||
-		direct.IsSeed != exported.IsSeed || direct.Comments != exported.Comments {
+		direct.Comments != exported.Comments {
 		t.Fatalf("provenance differs:\ndirect   = %+v\nexported = %+v", direct, exported)
+	}
+	for _, key := range []string{db.AttrDepth, db.AttrIsSeed, db.AttrLinksIn, db.AttrLinksOut} {
+		directValue, directOK := direct.Attributes[key]
+		exportValue, exportOK := exported.Attributes[key]
+		if !directOK || !exportOK || !reflect.DeepEqual(directValue, exportValue) {
+			t.Fatalf("attribute %s differs: direct %v (%t), export %v (%t)", key, directValue, directOK, exportValue, exportOK)
+		}
 	}
 	if countResults(t, dbPath, "widgets") != 1 || countResults(t, exportDB, "widgets") != 1 {
 		t.Fatal("both indexes must answer the same query")

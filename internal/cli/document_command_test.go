@@ -31,7 +31,7 @@ func TestDocumentCommandReturnsDocumentsAndSections(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &payload); err != nil {
 			t.Fatalf("stdout is not JSON: %v\n%s", err, out)
 		}
-		if payload["command"] != "document" || payload["schemaVersion"] != "1" {
+		if payload["command"] != "document" || payload["schemaVersion"] != "2" {
 			t.Fatalf("payload = %+v", payload)
 		}
 		return payload

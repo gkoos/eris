@@ -454,14 +454,14 @@ func textDocument(source Source, file sourceFile, content []byte, chunkSize int,
 
 	return DocumentInput{
 		ID:          docID,
-		PageID:      file.RelPath,
+		ExternalID:  file.RelPath,
 		SourceID:    source.ID,
 		SourceType:  source.Type,
 		Title:       title,
 		LocalPath:   file.RelPath,
 		ModifiedAt:  modifiedAtOf(file),
 		ContentHash: ContentHash(clean),
-		BlobSHA:     file.BlobSHA,
+		Revision:    fileRevision(file),
 		Chunks:      chunks,
 		Content:     clean,
 		Sections:    sectionInputs(sections),
@@ -476,6 +476,17 @@ func modifiedAtOf(file sourceFile) string {
 	}
 
 	return file.ModTime.UTC().Format(time.RFC3339)
+}
+
+// fileRevision is the source-native revision of one file: the repository blob id when the
+// source listed one, otherwise the modification time. It is the single place the shared
+// file constructors take the revision from, so a github blob stays its own identity.
+func fileRevision(file sourceFile) string {
+	if blob := strings.TrimSpace(file.BlobSHA); blob != "" {
+		return blob
+	}
+
+	return modifiedAtOf(file)
 }
 
 // isItemFailure tells a file the extractor could not read as a whole item from one that is
@@ -511,8 +522,8 @@ func loadExtracted(ctx context.Context, items itemReader, source Source, file so
 	// extracts every document every time.
 	if opts.Unchanged != nil && modifiedAt != "" && opts.Unchanged(docID, modifiedAt) {
 		return DocumentInput{
-			ID: docID, PageID: file.RelPath, SourceID: source.ID, SourceType: source.Type,
-			LocalPath: file.RelPath, ModifiedAt: modifiedAt, BlobSHA: file.BlobSHA, Unchanged: true,
+			ID: docID, ExternalID: file.RelPath, SourceID: source.ID, SourceType: source.Type,
+			LocalPath: file.RelPath, ModifiedAt: modifiedAt, Revision: fileRevision(file), Unchanged: true,
 		}, extractedOutcome{}, nil
 	}
 
@@ -573,14 +584,14 @@ func loadExtracted(ctx context.Context, items itemReader, source Source, file so
 
 	return DocumentInput{
 		ID:          docID,
-		PageID:      file.RelPath,
+		ExternalID:  file.RelPath,
 		SourceID:    source.ID,
 		SourceType:  source.Type,
 		Title:       title,
 		LocalPath:   file.RelPath,
 		ModifiedAt:  modifiedAt,
 		ContentHash: sectionsHash(sections),
-		BlobSHA:     file.BlobSHA,
+		Revision:    fileRevision(file),
 		Chunks:      chunks,
 		Content:     joinSections(stored),
 		Sections:    sectionInputs(stored),

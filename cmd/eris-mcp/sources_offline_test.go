@@ -61,34 +61,34 @@ func TestOfflineProvenanceAcrossSourceKinds(t *testing.T) {
 			word: "fileword",
 			want: map[string]any{
 				"sourceId": "single", "sourceType": "file", "documentId": "single/single.md",
-				"pageId": "single.md", "title": "Single File", "localPath": "single.md",
-				"sourceUrl": "", "spaceKey": "", "revision": "2026-01-02T03:04:05Z",
+				"externalId": "single.md", "title": "Single File", "localPath": "single.md",
+				"sourceUrl": "", "revision": "2026-01-02T03:04:05Z",
 			},
 		},
 		{
 			word: "folderword",
 			want: map[string]any{
 				"sourceId": "notes", "sourceType": "folder", "documentId": "notes/notes.md",
-				"pageId": "notes.md", "title": "Folder Notes", "localPath": "notes.md",
-				"sourceUrl": "", "spaceKey": "", "revision": "2026-01-02T03:04:05Z",
+				"externalId": "notes.md", "title": "Folder Notes", "localPath": "notes.md",
+				"sourceUrl": "", "revision": "2026-01-02T03:04:05Z",
 			},
 		},
 		{
 			word: "rotation",
 			want: map[string]any{
 				"sourceId": "wiki", "sourceType": "confluence2md", "documentId": "wiki/2001",
-				"pageId": "2001", "title": "Apple Runbook", "localPath": "apple.md",
+				"externalId": "2001", "title": "Apple Runbook", "localPath": "apple.md",
 				"sourceUrl":    "https://example.test/pages/2001",
 				"canonicalUrl": "https://example.test/pages/2001-canonical",
-				"spaceKey":     "ENG", "revision": "7",
+				"containerKey": "ENG", "revision": "7",
 			},
 		},
 		{
 			word: "escalate",
 			want: map[string]any{
 				"sourceId": "wiki", "sourceType": "confluence2md", "documentId": "wiki/2002",
-				"pageId": "2002", "title": "On-call Handbook", "localPath": "oncall.md",
-				"sourceUrl": "https://example.test/pages/2002", "spaceKey": "OPS",
+				"externalId": "2002", "title": "On-call Handbook", "localPath": "oncall.md",
+				"sourceUrl": "https://example.test/pages/2002", "containerKey": "OPS",
 				"revision": "2025-01-05T08:00:00Z",
 			},
 		},
@@ -96,18 +96,18 @@ func TestOfflineProvenanceAcrossSourceKinds(t *testing.T) {
 			word: "confluenceword",
 			want: map[string]any{
 				"sourceId": "corp", "sourceType": "confluence", "documentId": site.documentID("corp", 1001),
-				"pageId": site.host() + "/1001", "title": "Direct Page", "localPath": "",
+				"externalId": site.host() + "/1001", "title": "Direct Page", "localPath": "",
 				"sourceUrl": corpURL, "canonicalUrl": corpURL,
-				"spaceKey": fakeConfluenceSpace, "revision": "3",
+				"containerKey": fakeConfluenceSpace, "revision": "3",
 			},
 		},
 		{
 			word: "githubword",
 			want: map[string]any{
 				"sourceId": "repo", "sourceType": "github", "documentId": "repo/docs/guide.md",
-				"pageId": "docs/guide.md", "title": "Repository Guide", "localPath": "docs/guide.md",
-				"sourceUrl": "", "spaceKey": "",
-				"revision": gh.blobOf("c1", "docs/guide.md"),
+				"externalId": "docs/guide.md", "title": "Repository Guide", "localPath": "docs/guide.md",
+				"sourceUrl": "",
+				"revision":  gh.blobOf("c1", "docs/guide.md"),
 			},
 		},
 	}
@@ -131,7 +131,7 @@ func TestOfflineProvenanceAcrossSourceKinds(t *testing.T) {
 		t.Fatalf("get_document returned no document info: %v", repoDoc)
 	}
 	requireField(t, "repo document", repoInfo, "documentId", "repo/docs/guide.md")
-	requireField(t, "repo document", repoInfo, "pageId", "docs/guide.md")
+	requireField(t, "repo document", repoInfo, "externalId", "docs/guide.md")
 	requireField(t, "repo document", repoInfo, "sourceId", "repo")
 	requireField(t, "repo document", repoInfo, "sourceType", "github")
 	requireField(t, "repo document", repoInfo, "localPath", "docs/guide.md")

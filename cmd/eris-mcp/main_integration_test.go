@@ -89,7 +89,7 @@ func TestMCPStdioSmoke(t *testing.T) {
 	listMsg := readMCP(t, reader, 8*time.Second)
 	assertResponseID(t, listMsg, 2)
 	assertHasTool(t, listMsg, "eris.search")
-	assertHasTool(t, listMsg, "eris.list_spaces")
+	assertHasTool(t, listMsg, "eris.list_containers")
 	assertHasTool(t, listMsg, "eris.stats")
 	assertHasTool(t, listMsg, "eris.facets")
 

@@ -26,10 +26,10 @@ func TestQueryReturnsResults(t *testing.T) {
 
 	_, _, err = db.UpsertDocumentWithChunks(ctx, database, db.DocumentRecord{
 		ID:             "p1",
-		PageID:         "p1",
+		ExternalID:     "p1",
 		Title:          "Alpha",
 		LocalPath:      "p1.md",
-		SpaceKey:       "ENG",
+		ContainerKey:   "ENG",
 		SourceURL:      "https://example.test/p1",
 		LastModifiedAt: "2026-01-01T00:00:00Z",
 		ContentHash:    "h1",
@@ -81,12 +81,12 @@ func TestQueryExposesFacets(t *testing.T) {
 
 	docs := []db.DocumentRecord{
 		{
-			ID: "p1", PageID: "p1", Title: "Alpha", LocalPath: "p1.md", SpaceKey: "ENG",
+			ID: "p1", ExternalID: "p1", Title: "Alpha", LocalPath: "p1.md", ContainerKey: "ENG",
 			SourceURL: "https://example.test/p1", ContentHash: "h1",
 			CreatedByName: "Ada Lovelace", ModifiedByName: "Ada Lovelace",
 		},
 		{
-			ID: "p2", PageID: "p2", Title: "Beta", LocalPath: "p2.md", SpaceKey: "OPS",
+			ID: "p2", ExternalID: "p2", Title: "Beta", LocalPath: "p2.md", ContainerKey: "OPS",
 			SourceURL: "https://example.test/p2", ContentHash: "h2",
 			CreatedByName: "Grace Hopper", ModifiedByName: "Grace Hopper",
 		},
@@ -104,14 +104,14 @@ func TestQueryExposesFacets(t *testing.T) {
 		Text:   "banana",
 		Mode:   "lexical",
 		TopK:   5,
-		Facets: []string{"space", "author"},
+		Facets: []string{"container", "author"},
 	})
 	if err != nil {
 		t.Fatalf("indexerapi query failed: %v", err)
 	}
 
-	if got := resp.Facets["space"]; got["ENG"] != 1 || got["OPS"] != 1 {
-		t.Fatalf("space facets = %v, want one page per space", got)
+	if got := resp.Facets["container"]; got["ENG"] != 1 || got["OPS"] != 1 {
+		t.Fatalf("container facets = %v, want one page per container", got)
 	}
 	if got := resp.Facets["author"]; got["Ada Lovelace"] != 1 || got["Grace Hopper"] != 1 {
 		t.Fatalf("author facets = %v, want one page per author", got)
@@ -127,8 +127,8 @@ func TestQueryExposesFacets(t *testing.T) {
 		t.Fatalf("expected the facets block in the json response, got %s", encoded)
 	}
 	// encoding/json sorts map keys, so the bucket order is stable for consumers.
-	if !strings.Contains(string(encoded), `"space":{"ENG":1,"OPS":1}`) {
-		t.Fatalf("expected the space buckets in the json response, got %s", encoded)
+	if !strings.Contains(string(encoded), `"container":{"ENG":1,"OPS":1}`) {
+		t.Fatalf("expected the container buckets in the json response, got %s", encoded)
 	}
 }
 

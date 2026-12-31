@@ -95,7 +95,7 @@ A call reads one snapshot. A later call may observe a refresh. A section index b
 
 For an intentional empty prefix, pass `indexerapi.EmbeddingOptions{QueryPrefix: ""}` with `indexerapi.EmbeddingPresent{QueryPrefix: true}`. A zero-valued presence mask leaves lower-priority settings in effect. Reload settings when the file changes. Lexical queries can skip provider setup.
 
-Set filters on the returned request, for example `req.Filters.SpaceKey = "DOCS"`. Use `Mode`, `Fusion`, `Alpha`, `RRFK`, `CandidateK` and `TopK` for ranking. Use `Group`, `MaxPerPage`, `Offset`, `Limit`, `Expand` and `Facets` to shape the response. See [query behaviour](../users/querying.md).
+Set filters on the returned request, for example `req.Filters.ContainerKey = "DOCS"`. Use `Mode`, `Fusion`, `Alpha`, `RRFK`, `CandidateK` and `TopK` for ranking. Use `Group`, `MaxPerPage`, `Offset`, `Limit`, `Expand` and `Facets` to shape the response. See [query behaviour](../users/querying.md).
 
 ## Public reads
 
@@ -106,7 +106,7 @@ Every call below takes `context.Context` and a database path first, followed by 
 | `Query(ctx, path, req)` | `*QueryResponse` | `Results` contains `QueryResult` values. `Total` counts ranked matches before pagination. `Facets` can be absent. This type lacks the CLI envelope. |
 | `Stats(ctx, path)` | `*StatsResponse` | `Stats` points to `IndexStats`. Inspect document counts, sources, corpus freshness and vector readiness. Marshals to the full stats envelope. |
 | `SourceStateOf(ctx, path, id)` | `*SourceStateResponse` | `Source` points to the latest committed `SourceState`, including attempt and warnings. Works for zero documents. Missing state is an error. |
-| `Spaces(ctx, path)` | `[]string` | Sorted distinct nonempty space keys. Local notes may have none. |
+| `Containers(ctx, path)` | `[]string` | Sorted distinct nonempty container keys. Local notes may have none. |
 | `GetDocument(ctx, path, id)` | `*Document` | Embedded `DocumentInfo`, full `Content`, `Chars` and `Sections` containing `SectionSummary` values. |
 | `GetSection(ctx, path, id, index)` | `*Section` | `Document` identifies the parent. `Index`, `Breadcrumb`, `Text` and `Chars` describe the section. Indexes start at zero. |
 

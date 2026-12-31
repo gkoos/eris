@@ -28,29 +28,24 @@ CREATE TABLE IF NOT EXISTS runs (
 
 CREATE TABLE IF NOT EXISTS documents (
   id TEXT PRIMARY KEY,
-  page_id TEXT NOT NULL,
+  external_id TEXT NOT NULL,
   source_id TEXT NOT NULL DEFAULT '',
   source_type TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL,
   local_path TEXT NOT NULL,
-  space_key TEXT NOT NULL DEFAULT '',
+  container_key TEXT NOT NULL DEFAULT '',
   source_url TEXT NOT NULL DEFAULT '',
   canonical_url TEXT NOT NULL DEFAULT '',
   host TEXT NOT NULL DEFAULT '',
   last_modified_at TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT '',
-  crawled_at TEXT NOT NULL DEFAULT '',
-  version INTEGER NOT NULL DEFAULT 0,
-  depth INTEGER NOT NULL DEFAULT 0,
   parent_id TEXT NOT NULL DEFAULT '',
   created_by_name TEXT NOT NULL DEFAULT '',
   modified_by_name TEXT NOT NULL DEFAULT '',
-  is_seed INTEGER NOT NULL DEFAULT 0,
-  link_in INTEGER NOT NULL DEFAULT 0,
-  link_out INTEGER NOT NULL DEFAULT 0,
   attachment_count INTEGER NOT NULL DEFAULT 0,
   comment_count INTEGER NOT NULL DEFAULT 0,
-  blob_sha TEXT NOT NULL DEFAULT '',
+  revision TEXT NOT NULL DEFAULT '',
+  attributes_json TEXT NOT NULL DEFAULT '{}',
   partial INTEGER NOT NULL DEFAULT 0,
   content_hash TEXT NOT NULL,
   metadata_hash TEXT NOT NULL DEFAULT '',
@@ -128,37 +123,37 @@ CREATE TABLE IF NOT EXISTS source_state (
   seed_count INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE INDEX IF NOT EXISTS idx_documents_space_key ON documents(space_key);
+CREATE INDEX IF NOT EXISTS idx_documents_container_key ON documents(container_key);
 CREATE INDEX IF NOT EXISTS idx_documents_source_id ON documents(source_id);
-CREATE INDEX IF NOT EXISTS idx_documents_page_id ON documents(page_id);
+CREATE INDEX IF NOT EXISTS idx_documents_external_id ON documents(external_id);
 CREATE INDEX IF NOT EXISTS idx_documents_last_modified_at ON documents(last_modified_at);
 CREATE INDEX IF NOT EXISTS idx_documents_host ON documents(host);
-CREATE INDEX IF NOT EXISTS idx_documents_depth ON documents(depth);
-CREATE INDEX IF NOT EXISTS idx_documents_is_seed ON documents(is_seed);
 CREATE INDEX IF NOT EXISTS idx_documents_created_by_name ON documents(created_by_name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_documents_modified_by_name ON documents(modified_by_name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_chunks_document_section ON chunks(document_id, section_index);
 `
 
 // candidateColumns is the projection both search paths scan into a Candidate. It is
-// paired with scanCandidate, so the two stay in step.
-const candidateColumns = `c.id, c.document_id, d.page_id, d.title, d.local_path, d.space_key, d.source_url,
-d.last_modified_at, c.text, c.chunk_index, d.host, d.canonical_url, d.depth, d.is_seed, d.created_by_name,
-d.modified_by_name, d.link_in, d.attachment_count, d.comment_count, d.source_id, d.source_type, d.blob_sha,
-d.created_at, d.crawled_at, d.version, d.parent_id, d.link_out, c.section, c.section_index`
+// paired with scanCandidate, so the two stay in step. The connector attributes travel with
+// every candidate so the metadata output and the crawl priors read them without a second
+// query.
+const candidateColumns = `c.id, c.document_id, d.external_id, d.title, d.local_path, d.container_key, d.source_url,
+d.last_modified_at, c.text, c.chunk_index, d.host, d.canonical_url, d.created_by_name,
+d.modified_by_name, d.attachment_count, d.comment_count, d.source_id, d.source_type, d.revision,
+d.created_at, d.parent_id, d.attributes_json, c.section, c.section_index`
 
-// documentColumns lists the writable crawler metadata columns of a document row, in
-// the order documentValues binds them. One list keeps the insert and the two update
+// documentColumns lists the writable document columns of a row, in the order
+// documentValues binds them. One list keeps the insert and the two update
 // statements from drifting apart.
-const documentColumns = `page_id, title, local_path, space_key, source_url, canonical_url, host,
-last_modified_at, created_at, crawled_at, version, depth, parent_id, created_by_name, modified_by_name,
-is_seed, link_in, link_out, attachment_count, comment_count, source_id, source_type, blob_sha, partial`
+const documentColumns = `external_id, title, local_path, container_key, source_url, canonical_url, host,
+last_modified_at, created_at, parent_id, created_by_name, modified_by_name,
+attachment_count, comment_count, revision, attributes_json, source_id, source_type, partial`
 
 // schemaVersion identifies the schema this build writes. A database stamped with
 // another version is refused rather than upgraded in place: rebuilding from the
 // crawler output is deterministic, costs no embedding calls for unchanged text, and
 // is the only path that populates every column.
-const schemaVersion = 4
+const schemaVersion = 5
 
 // rebuildHint is the command that fixes every schema mismatch.
 const rebuildHint = "eris index <folder> --rebuild"
@@ -166,9 +161,8 @@ const rebuildHint = "eris index <folder> --rebuild"
 // ftsBM25Weights weights the chunks_fts columns for ranking. The first entry
 // belongs to the UNINDEXED chunk_id column and is ignored by SQLite: chunk text
 // keeps the baseline, a title match counts four times as much, and the heading
-// breadcrumb twice. Page id and space key are deliberately not indexed any more;
-// they are filters, and indexing them made a space key match every page in that
-// space.
+// breadcrumb twice. External id and container are deliberately not indexed; they are
+// filters, and indexing them made a container key match every page in that container.
 const ftsBM25Weights = "1.0, 1.0, 4.0, 2.0"
 
 type Run struct {
@@ -258,38 +252,36 @@ func (m *Manifest) SingleName() string {
 }
 
 type DocumentRecord struct {
-	ID     string
-	PageID string
+	ID string
+	// ExternalID is the key the source itself uses for the document.
+	ExternalID string
 	// SourceID and SourceType name the source the document came from; the id of the
 	// document is already namespaced with SourceID.
 	SourceID       string
 	SourceType     string
 	Title          string
 	LocalPath      string
-	SpaceKey       string
+	ContainerKey   string
 	SourceURL      string
 	LastModifiedAt string
 	ContentHash    string
-	// MetadataHash fingerprints the crawler metadata, so a run can tell an unchanged
+	// MetadataHash fingerprints the document metadata, so a run can tell an unchanged
 	// page from one whose metadata alone moved.
 	MetadataHash   string
 	Host           string
 	CanonicalURL   string
-	Version        int
-	Depth          int
 	ParentID       string
 	CreatedAt      string
-	CrawledAt      string
 	CreatedByName  string
 	ModifiedByName string
-	IsSeed         bool
-	LinkIn         int
-	LinkOut        int
 	Attachments    int
 	Comments       int
-	// BlobSHA is the git blob id of a github document, the key its next check compares.
-	// It is a string because a SHA does not fit the integer Version column.
-	BlobSHA string
+	// Revision is the source-native revision the document was indexed at: a repository
+	// blob id, a page version or a modification time.
+	Revision string
+	// Attributes are the connector-owned metadata values, stored as a JSON object. A nil
+	// map and an empty map are the same thing.
+	Attributes map[string]any
 	// Partial marks a document the extractor could not read completely. It is never
 	// current, so every run reads it again and reports the gap.
 	Partial bool
@@ -300,14 +292,20 @@ type DocumentRecord struct {
 	Sections []SectionRecord
 }
 
-// documentValues returns the bound values that match documentColumns.
-func (doc DocumentRecord) documentValues() []any {
-	return []any{
-		doc.PageID, doc.Title, doc.LocalPath, doc.SpaceKey, doc.SourceURL, doc.CanonicalURL, doc.Host,
-		doc.LastModifiedAt, doc.CreatedAt, doc.CrawledAt, doc.Version, doc.Depth, doc.ParentID,
-		doc.CreatedByName, doc.ModifiedByName, doc.IsSeed, doc.LinkIn, doc.LinkOut, doc.Attachments,
-		doc.Comments, doc.SourceID, doc.SourceType, doc.BlobSHA, doc.Partial,
+// documentValues returns the bound values that match documentColumns. A value that cannot
+// be serialized is an error, so both write paths refuse an invalid attribute object
+// instead of storing a broken one.
+func (doc DocumentRecord) documentValues() ([]any, error) {
+	attributes, err := encodeAttributes(doc.Attributes)
+	if err != nil {
+		return nil, fmt.Errorf("document %s: %w", doc.ID, err)
 	}
+
+	return []any{
+		doc.ExternalID, doc.Title, doc.LocalPath, doc.ContainerKey, doc.SourceURL, doc.CanonicalURL, doc.Host,
+		doc.LastModifiedAt, doc.CreatedAt, doc.ParentID, doc.CreatedByName, doc.ModifiedByName,
+		doc.Attachments, doc.Comments, doc.Revision, attributes, doc.SourceID, doc.SourceType, doc.Partial,
+	}, nil
 }
 
 // CorpusSnapshot is the crawl a stored index was built from.
@@ -360,10 +358,10 @@ type EmbeddingRecord struct {
 type Candidate struct {
 	ChunkID        string
 	DocumentID     string
-	PageID         string
+	ExternalID     string
 	Title          string
 	LocalPath      string
-	SpaceKey       string
+	ContainerKey   string
 	SourceURL      string
 	LastModifiedAt string
 	ChunkText      string
@@ -372,23 +370,20 @@ type Candidate struct {
 	// ranking priors can read it without a second query.
 	Host           string
 	CanonicalURL   string
-	Depth          int
-	IsSeed         bool
 	CreatedByName  string
 	ModifiedByName string
-	LinkIn         int
 	Attachments    int
 	Comments       int
-	// SourceID and SourceType name the source the document came from. BlobSHA is the blob
-	// id a github document was read at, the revision it is identified by.
+	// SourceID and SourceType name the source the document came from. Revision is the
+	// source-native revision the document was indexed at.
 	SourceID   string
 	SourceType string
-	BlobSHA    string
+	Revision   string
 	CreatedAt  string
-	CrawledAt  string
-	Version    int
 	ParentID   string
-	LinkOut    int
+	// Attributes are the connector attributes of the document. They travel with the
+	// candidate so grouping, output and the crawl priors read the stored values.
+	Attributes map[string]any
 	// Section and SectionIndex locate the chunk within its document.
 	Section      string
 	SectionIndex int
@@ -398,18 +393,21 @@ type Candidate struct {
 }
 
 type SearchFilters struct {
-	SpaceKey string
-	// Spaces narrows to any of several spaces and wins over SpaceKey when both are
-	// set, because a caller that fills both means "these spaces".
-	Spaces []string `json:",omitempty"`
-	PageID string
+	ContainerKey string
+	// Containers narrows to any of several containers and wins over ContainerKey when both
+	// are set, because a caller that fills both means "these containers".
+	Containers []string `json:",omitempty"`
+	// ExternalID matches the source's own document id exactly, without trimming: a folder
+	// or repository document's id is its relative path, where whitespace is part of the
+	// name. An empty value adds no filter.
+	ExternalID string
 	// ParentID keeps the direct children of one page. A page the crawler reported
 	// no parent for stores an empty value, which can never equal a requested id.
 	ParentID string `json:",omitempty"`
 	FromDate string
 	ToDate   string
 	// Host narrows to one crawled site, which matters for corpora that span hosts,
-	// where space keys can repeat.
+	// where container keys can repeat.
 	Host string `json:",omitempty"`
 	// Sources narrows to documents from any of these source ids.
 	Sources []string `json:",omitempty"`
@@ -418,11 +416,13 @@ type SearchFilters struct {
 	// CreatedBy and ModifiedBy match one of those fields on its own.
 	CreatedBy  string `json:",omitempty"`
 	ModifiedBy string `json:",omitempty"`
-	// DepthMin and DepthMax bound the crawl depth. Nil means unbounded; depth 0 is a
-	// seed page, so DepthMin of 1 excludes seeds.
+	// DepthMin and DepthMax bound the crawl depth of a crawl document. Nil means
+	// unbounded; depth 0 is a seed page, so DepthMin of 1 excludes seeds. Only a document
+	// that reports a depth matches, which the crawl sources do and no other source does.
 	DepthMin *int `json:",omitempty"`
 	DepthMax *int `json:",omitempty"`
-	// SeedOnly keeps the pages the crawl was started from.
+	// SeedOnly keeps the pages the crawl was started from, which only a crawl document
+	// that reports itself as a seed matches.
 	SeedOnly bool `json:",omitempty"`
 	// HasAttachments keeps pages that carry at least one attachment.
 	HasAttachments bool `json:",omitempty"`
@@ -430,6 +430,11 @@ type SearchFilters struct {
 	// computes it from a relative age such as 30d, so the filter stays comparable to
 	// the stored timestamp strings.
 	UpdatedSince string `json:",omitempty"`
+	// Attributes keeps documents whose connector attributes match every supplied key:
+	// exact, case-sensitive, top-level string, number or boolean equality. Missing or
+	// null never matches, and a value of one JSON type never matches another. The key is
+	// "Attributes" in the echoed request, like every other filter field.
+	Attributes map[string]any `json:",omitempty"`
 
 	Candidate int
 	// EmbeddingName restricts vector search to one embedding identity. It is set
@@ -441,28 +446,29 @@ type SearchFilters struct {
 
 // filterClauses turns search filters into SQL predicates and their arguments. Both
 // search paths share it, so a new filter applies to lexical and vector retrieval at
-// once and the two cannot drift apart.
+// once and the two cannot drift apart. An invalid attribute filter is an error, so it is
+// reported rather than silently ignored.
 //
-// A filter left at its zero value adds no predicate, which is why the new metadata
-// filters are opt-in: an index built before those columns existed behaves exactly as
-// it did before.
-func filterClauses(filters SearchFilters) ([]string, []any) {
+// A filter left at its zero value adds no predicate. The crawl filters (depth bounds and
+// seed-only) read the crawl attributes and apply only to the crawl sources, so a
+// connector that happens to store the same attribute names is not matched by them.
+func filterClauses(filters SearchFilters) ([]string, []any, error) {
 	where := []string{"1=1"}
 	args := make([]any, 0, 8)
 
-	spaces := compactValues(filters.Spaces)
-	if len(spaces) == 0 {
-		spaces = compactValues([]string{filters.SpaceKey})
+	containers := compactValues(filters.Containers)
+	if len(containers) == 0 {
+		containers = compactValues([]string{filters.ContainerKey})
 	}
-	switch len(spaces) {
+	switch len(containers) {
 	case 0:
 	case 1:
-		where = append(where, "d.space_key = ?")
-		args = append(args, spaces[0])
+		where = append(where, "d.container_key = ?")
+		args = append(args, containers[0])
 	default:
-		where = append(where, "d.space_key IN ("+questionMarks(len(spaces))+")")
-		for _, space := range spaces {
-			args = append(args, space)
+		where = append(where, "d.container_key IN ("+questionMarks(len(containers))+")")
+		for _, container := range containers {
+			args = append(args, container)
 		}
 	}
 
@@ -473,11 +479,18 @@ func filterClauses(filters SearchFilters) ([]string, []any) {
 		}
 	}
 
+	// The external id is the source's own key: a folder or repository document's relative
+	// path, where leading or trailing whitespace is part of the name. It is compared
+	// exactly rather than trimmed, so two files that differ only by whitespace stay apart.
+	if filters.ExternalID != "" {
+		where = append(where, "d.external_id = ?")
+		args = append(args, filters.ExternalID)
+	}
+
 	for _, predicate := range []struct {
 		column string
 		value  string
 	}{
-		{"d.page_id", filters.PageID},
 		{"d.parent_id", filters.ParentID},
 		{"d.host", filters.Host},
 	} {
@@ -505,20 +518,36 @@ func filterClauses(filters SearchFilters) ([]string, []any) {
 		args = append(args, author, author)
 	}
 
-	if filters.DepthMin != nil {
-		where = append(where, "d.depth >= ?")
-		args = append(args, *filters.DepthMin)
-	}
-	if filters.DepthMax != nil {
-		where = append(where, "d.depth <= ?")
-		args = append(args, *filters.DepthMax)
+	for _, bound := range []struct {
+		value     *int
+		attribute string
+		compare   string
+	}{
+		{filters.DepthMin, AttrDepth, ">="},
+		{filters.DepthMax, AttrDepth, "<="},
+	} {
+		if bound.value == nil {
+			continue
+		}
+		clause, clauseArgs := crawlNumericClause(bound.attribute, bound.compare, *bound.value)
+		where = append(where, clause)
+		args = append(args, clauseArgs...)
 	}
 	if filters.SeedOnly {
-		where = append(where, "d.is_seed = 1")
+		clause, clauseArgs := crawlBooleanClause(AttrIsSeed, true)
+		where = append(where, clause)
+		args = append(args, clauseArgs...)
 	}
 	if filters.HasAttachments {
 		where = append(where, "d.attachment_count > 0")
 	}
+
+	attributeWhere, attributeArgs, err := attributeClauses(filters.Attributes)
+	if err != nil {
+		return nil, nil, err
+	}
+	where = append(where, attributeWhere...)
+	args = append(args, attributeArgs...)
 
 	if value := strings.TrimSpace(filters.FromDate); value != "" {
 		where = append(where, "d.last_modified_at >= ?")
@@ -533,7 +562,7 @@ func filterClauses(filters SearchFilters) ([]string, []any) {
 		args = append(args, value+"T23:59:59Z")
 	}
 
-	return where, args
+	return where, args, nil
 }
 
 // compactValues trims the values and drops the ones that carry nothing, so a filter
@@ -811,22 +840,31 @@ ORDER BY d.source_id`
 	return sources, nil
 }
 
-// DocumentMetadataCoverage aggregates the crawler metadata the index holds.
+// DocumentMetadataCoverage aggregates the document metadata the index holds. The link,
+// seed and depth counts read the crawl attributes, and only for the crawl sources that
+// define them, so an ordinary connector attribute cannot be counted as crawl metadata.
 func DocumentMetadataCoverage(ctx context.Context, database *sql.DB) (*MetadataCoverage, error) {
 	if database == nil {
 		return nil, fmt.Errorf("database is nil")
 	}
 
-	const q = `
+	crawlSource := "documents.source_type" + crawlSourceSuffix
+	q := fmt.Sprintf(`
 SELECT COUNT(*),
   COALESCE(SUM(CASE WHEN created_by_name != '' OR modified_by_name != '' THEN 1 ELSE 0 END), 0),
-  COALESCE(SUM(CASE WHEN link_in > 0 OR link_out > 0 THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN %[1]s AND EXISTS (
+    SELECT 1 FROM json_each(documents.attributes_json) je
+    WHERE je.key IN ('%[2]s', '%[3]s') AND je.type IN ('integer', 'real') AND je.value > 0) THEN 1 ELSE 0 END), 0),
   COALESCE(SUM(CASE WHEN attachment_count > 0 THEN 1 ELSE 0 END), 0),
   COALESCE(SUM(CASE WHEN comment_count > 0 THEN 1 ELSE 0 END), 0),
-  COALESCE(SUM(CASE WHEN is_seed = 1 THEN 1 ELSE 0 END), 0),
-  COALESCE(SUM(CASE WHEN depth > 0 THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN %[1]s AND EXISTS (
+    SELECT 1 FROM json_each(documents.attributes_json) je
+    WHERE je.key = '%[4]s' AND je.type = 'true') THEN 1 ELSE 0 END), 0),
+  COALESCE(SUM(CASE WHEN %[1]s AND EXISTS (
+    SELECT 1 FROM json_each(documents.attributes_json) je
+    WHERE je.key = '%[5]s' AND je.type IN ('integer', 'real') AND je.value > 0) THEN 1 ELSE 0 END), 0),
   COUNT(DISTINCT CASE WHEN host != '' THEN host END)
-FROM documents`
+FROM documents`, crawlSource, AttrLinksIn, AttrLinksOut, AttrIsSeed, AttrDepth)
 
 	coverage := &MetadataCoverage{}
 	if err := database.QueryRowContext(ctx, q).Scan(
@@ -967,7 +1005,8 @@ WHERE d.id = ?`, documentID).Scan(&stored, &partial, &chunks)
 // DocumentCurrentBlob reports whether the store holds a github document at this blob id, with
 // chunks, and, when an embedding identity is named, with a vector of that identity for every
 // chunk. A document that was indexed in part still counts as current: the warning alone is
-// no reason to download it again, and its content is not read either way.
+// no reason to download it again, and its content is not read either way. A github document
+// stores its blob id as its revision, so the stored revision is what the check compares.
 func DocumentCurrentBlob(ctx context.Context, database *sql.DB, documentID string, blobSHA string, embeddingName string) bool {
 	if database == nil || strings.TrimSpace(blobSHA) == "" {
 		return false
@@ -976,7 +1015,7 @@ func DocumentCurrentBlob(ctx context.Context, database *sql.DB, documentID strin
 	var stored string
 	var chunks int
 	err := database.QueryRowContext(ctx, `
-SELECT d.blob_sha, (SELECT COUNT(*) FROM chunks WHERE document_id = d.id)
+SELECT d.revision, (SELECT COUNT(*) FROM chunks WHERE document_id = d.id)
 FROM documents d
 WHERE d.id = ?`, documentID).Scan(&stored, &chunks)
 	if err != nil || stored != blobSHA || chunks == 0 {
@@ -1026,7 +1065,7 @@ func ChunksMissingEmbedding(ctx context.Context, database *sql.DB, documentIDs [
 			args = append(args, id)
 		}
 
-		query := `SELECT c.id, d.title, d.space_key, c.section, c.text
+		query := `SELECT c.id, d.title, d.container_key, c.section, c.text
 FROM chunks c
 JOIN documents d ON d.id = c.document_id
 WHERE NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.chunk_id = c.id AND e.name = ?)
@@ -1134,9 +1173,11 @@ func PlanDocument(ctx context.Context, database Executor, doc DocumentRecord, ch
 	if doc.ID == "" {
 		return DocumentPlan{}, fmt.Errorf("document id is empty")
 	}
-	doc.PageID = strings.TrimSpace(doc.PageID)
-	if doc.PageID == "" {
-		return DocumentPlan{}, fmt.Errorf("document page id is empty")
+	// The external id is validated, not normalized: a folder or repository document's key
+	// is its relative path, where leading or trailing whitespace is part of the name. An
+	// id that is empty or only whitespace is refused; any other value is stored as given.
+	if strings.TrimSpace(doc.ExternalID) == "" {
+		return DocumentPlan{}, fmt.Errorf("document external id is empty")
 	}
 
 	headerFields := EmbeddingHeader{}
@@ -1144,11 +1185,11 @@ func PlanDocument(ctx context.Context, database Executor, doc DocumentRecord, ch
 		headerFields = header[0]
 	}
 
-	var existingHash, existingMetadataHash, existingTitle, existingSpace, existingBlobSHA string
+	var existingHash, existingMetadataHash, existingTitle, existingContainer, existingRevision string
 	var existingPartial bool
 	err := database.QueryRowContext(
-		ctx, `SELECT content_hash, metadata_hash, title, space_key, blob_sha, partial FROM documents WHERE id = ?`, doc.ID,
-	).Scan(&existingHash, &existingMetadataHash, &existingTitle, &existingSpace, &existingBlobSHA, &existingPartial)
+		ctx, `SELECT content_hash, metadata_hash, title, container_key, revision, partial FROM documents WHERE id = ?`, doc.ID,
+	).Scan(&existingHash, &existingMetadataHash, &existingTitle, &existingContainer, &existingRevision, &existingPartial)
 	if err != nil && err != sql.ErrNoRows {
 		return DocumentPlan{}, fmt.Errorf("query existing document: %w", err)
 	}
@@ -1169,11 +1210,11 @@ func PlanDocument(ctx context.Context, database Executor, doc DocumentRecord, ch
 		// A context header is part of the embedded text but not of the chunk text, so a
 		// selected metadata value that moved invalidates the vectors on its own.
 		headerChanged := (headerFields.Title && existingTitle != doc.Title) ||
-			(headerFields.Space && existingSpace != doc.SpaceKey)
+			(headerFields.Space && existingContainer != doc.ContainerKey)
 
-		// The blob id and the partial flag live outside the hashes, so a change in
+		// The revision and the partial flag live outside the hashes, so a change in
 		// either has to reach the row even when the text and metadata are the same.
-		stateMoved := existingBlobSHA != doc.BlobSHA || existingPartial != doc.Partial
+		stateMoved := existingRevision != doc.Revision || existingPartial != doc.Partial
 
 		switch {
 		case existingMetadataHash == doc.MetadataHash && vectorsComplete && !stateMoved:
@@ -1205,7 +1246,6 @@ func ApplyDocumentPlan(ctx context.Context, database Executor, doc DocumentRecor
 		return fmt.Errorf("database is nil")
 	}
 	doc.ID = strings.TrimSpace(doc.ID)
-	doc.PageID = strings.TrimSpace(doc.PageID)
 
 	switch plan.Status {
 	case "skipped":
@@ -1225,8 +1265,11 @@ func ApplyDocumentPlan(ctx context.Context, database Executor, doc DocumentRecor
 
 func rewriteDocument(ctx context.Context, tx *sql.Tx, doc DocumentRecord, chunks []ChunkRecord, isNew bool) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	values, err := doc.documentValues()
+	if err != nil {
+		return err
+	}
 	if isNew {
-		values := doc.documentValues()
 		// id, the bound document values, then content_hash, metadata_hash, content and updated_at.
 		insert := `INSERT INTO documents(id, ` + documentColumns + `, content_hash, metadata_hash, content, updated_at) VALUES(` + questionMarks(len(values)+5) + `)`
 		args := append([]any{doc.ID}, values...)
@@ -1236,8 +1279,7 @@ func rewriteDocument(ctx context.Context, tx *sql.Tx, doc DocumentRecord, chunks
 		}
 	} else {
 		update := `UPDATE documents SET ` + assignments(documentColumns) + `, content_hash = ?, metadata_hash = ?, content = ?, updated_at = ? WHERE id = ?`
-		args := doc.documentValues()
-		args = append(args, doc.ContentHash, doc.MetadataHash, doc.Content, now, doc.ID)
+		args := append(values, doc.ContentHash, doc.MetadataHash, doc.Content, now, doc.ID)
 		if _, err := tx.ExecContext(ctx, update, args...); err != nil {
 			return fmt.Errorf("update document: %w", err)
 		}
@@ -1279,9 +1321,12 @@ func rewriteDocument(ctx context.Context, tx *sql.Tx, doc DocumentRecord, chunks
 // copy in the full-text index are rewritten.
 func updateDocumentMetadata(ctx context.Context, tx *sql.Tx, doc DocumentRecord) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	values, err := doc.documentValues()
+	if err != nil {
+		return err
+	}
 	query := `UPDATE documents SET ` + assignments(documentColumns) + `, metadata_hash = ?, updated_at = ? WHERE id = ?`
-	args := doc.documentValues()
-	args = append(args, doc.MetadataHash, now, doc.ID)
+	args := append(values, doc.MetadataHash, now, doc.ID)
 	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 		return fmt.Errorf("update document metadata: %w", err)
 	}
@@ -1559,32 +1604,32 @@ func SourceDocumentCounts(ctx context.Context, database *sql.DB) (map[string]int
 	return sourceCounts(ctx, database)
 }
 
-// DistinctSpaces returns the sorted, non-empty space keys the index holds. It is empty,
-// not nil, when no document carries one.
-func DistinctSpaces(ctx context.Context, database *sql.DB) ([]string, error) {
+// DistinctContainers returns the sorted, non-empty container keys the index holds. It is
+// empty, not nil, when no document carries one.
+func DistinctContainers(ctx context.Context, database *sql.DB) ([]string, error) {
 	if database == nil {
 		return nil, fmt.Errorf("database is nil")
 	}
 
-	rows, err := database.QueryContext(ctx, `SELECT DISTINCT space_key FROM documents WHERE space_key <> '' ORDER BY space_key`)
+	rows, err := database.QueryContext(ctx, `SELECT DISTINCT container_key FROM documents WHERE container_key <> '' ORDER BY container_key`)
 	if err != nil {
-		return nil, fmt.Errorf("query space keys: %w", err)
+		return nil, fmt.Errorf("query container keys: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	spaces := []string{}
+	containers := []string{}
 	for rows.Next() {
-		var space string
-		if err := rows.Scan(&space); err != nil {
-			return nil, fmt.Errorf("scan space key: %w", err)
+		var container string
+		if err := rows.Scan(&container); err != nil {
+			return nil, fmt.Errorf("scan container key: %w", err)
 		}
-		spaces = append(spaces, space)
+		containers = append(containers, container)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read space keys: %w", err)
+		return nil, fmt.Errorf("read container keys: %w", err)
 	}
 
-	return spaces, nil
+	return containers, nil
 }
 
 // queryer is what both a database and a transaction offer for reading rows.
@@ -1631,7 +1676,10 @@ func SearchLexical(ctx context.Context, database Executor, queryText string, fil
 		return nil, nil
 	}
 
-	where, filterArgs := filterClauses(filters)
+	where, filterArgs, err := filterClauses(filters)
+	if err != nil {
+		return nil, fmt.Errorf("lexical query: %w", err)
+	}
 	args := append([]any{expression}, filterArgs...)
 
 	q := fmt.Sprintf(`
@@ -1688,7 +1736,10 @@ func SearchVector(ctx context.Context, database Executor, queryVector []float32,
 		filters.Candidate = 50
 	}
 
-	where, args := filterClauses(filters)
+	where, args, err := filterClauses(filters)
+	if err != nil {
+		return nil, fmt.Errorf("vector query: %w", err)
+	}
 	if name := strings.TrimSpace(filters.EmbeddingName); name != "" {
 		where = append(where, "e.name = ?")
 		args = append(args, name)
@@ -1870,24 +1921,30 @@ type rowScanner interface {
 }
 
 // scanCandidate reads one row projected with candidateColumns plus the trailing
-// channel-specific destinations, so the projection and the scan never drift apart.
+// channel-specific destinations, so the projection and the scan never drift apart. The
+// stored attributes object is decoded with numbers kept as json.Number, so an integer
+// attribute is returned as the integer it was stored as.
 func scanCandidate(row rowScanner, extra ...any) (Candidate, error) {
 	var c Candidate
-	var isSeed int
+	var attributes string
 
 	dest := []any{
-		&c.ChunkID, &c.DocumentID, &c.PageID, &c.Title, &c.LocalPath, &c.SpaceKey, &c.SourceURL,
-		&c.LastModifiedAt, &c.ChunkText, &c.ChunkIndex, &c.Host, &c.CanonicalURL, &c.Depth, &isSeed,
-		&c.CreatedByName, &c.ModifiedByName, &c.LinkIn, &c.Attachments, &c.Comments,
-		&c.SourceID, &c.SourceType, &c.BlobSHA,
-		&c.CreatedAt, &c.CrawledAt, &c.Version, &c.ParentID, &c.LinkOut, &c.Section, &c.SectionIndex,
+		&c.ChunkID, &c.DocumentID, &c.ExternalID, &c.Title, &c.LocalPath, &c.ContainerKey, &c.SourceURL,
+		&c.LastModifiedAt, &c.ChunkText, &c.ChunkIndex, &c.Host, &c.CanonicalURL,
+		&c.CreatedByName, &c.ModifiedByName, &c.Attachments, &c.Comments,
+		&c.SourceID, &c.SourceType, &c.Revision,
+		&c.CreatedAt, &c.ParentID, &attributes, &c.Section, &c.SectionIndex,
 	}
 	dest = append(dest, extra...)
 
 	if err := row.Scan(dest...); err != nil {
 		return Candidate{}, err
 	}
-	c.IsSeed = isSeed == 1
+	decoded, err := decodeAttributes(attributes)
+	if err != nil {
+		return Candidate{}, err
+	}
+	c.Attributes = decoded
 
 	return c, nil
 }

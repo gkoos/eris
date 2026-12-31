@@ -9,14 +9,14 @@ import (
 	"github.com/gkoos/eris/internal/db"
 )
 
-// Spaces lists the distinct, non-empty space keys an index holds, sorted. A source
-// without spaces, such as a folder of plain files, contributes none. It takes the same
+// Containers lists the distinct, non-empty container keys an index holds, sorted. A source
+// without containers, such as a folder of plain files, contributes none. It takes the same
 // shared lock and runs the same schema check as Stats, so a rebuild in progress reads as
 // ErrBusy instead of a half-written file.
-func Spaces(ctx context.Context, dbPath string) ([]string, error) {
+func Containers(ctx context.Context, dbPath string) ([]string, error) {
 	dbPath = strings.TrimSpace(dbPath)
 	if dbPath == "" {
-		return nil, fmt.Errorf("spaces requires a non-empty --db path")
+		return nil, fmt.Errorf("containers requires a non-empty --db path")
 	}
 
 	absPath, err := filepath.Abs(dbPath)
@@ -40,10 +40,10 @@ func Spaces(ctx context.Context, dbPath string) ([]string, error) {
 		return nil, db.WrapBusy(err)
 	}
 
-	spaces, err := db.DistinctSpaces(ctx, database)
+	containers, err := db.DistinctContainers(ctx, database)
 	if err != nil {
 		return nil, db.WrapBusy(err)
 	}
 
-	return spaces, nil
+	return containers, nil
 }

@@ -123,13 +123,13 @@ func readDocument(ctx context.Context, tx *sql.Tx, documentID string, withConten
 	}
 
 	doc := DocumentRecord{ID: documentID}
-	var isSeed int
+	var attributes string
 	columns := documentColumns + `, content_hash`
 	dest := []any{
-		&doc.PageID, &doc.Title, &doc.LocalPath, &doc.SpaceKey, &doc.SourceURL, &doc.CanonicalURL, &doc.Host,
-		&doc.LastModifiedAt, &doc.CreatedAt, &doc.CrawledAt, &doc.Version, &doc.Depth, &doc.ParentID,
-		&doc.CreatedByName, &doc.ModifiedByName, &isSeed, &doc.LinkIn, &doc.LinkOut, &doc.Attachments,
-		&doc.Comments, &doc.SourceID, &doc.SourceType, &doc.BlobSHA, &doc.Partial, &doc.ContentHash,
+		&doc.ExternalID, &doc.Title, &doc.LocalPath, &doc.ContainerKey, &doc.SourceURL, &doc.CanonicalURL, &doc.Host,
+		&doc.LastModifiedAt, &doc.CreatedAt, &doc.ParentID, &doc.CreatedByName, &doc.ModifiedByName,
+		&doc.Attachments, &doc.Comments, &doc.Revision, &attributes, &doc.SourceID, &doc.SourceType,
+		&doc.Partial, &doc.ContentHash,
 	}
 	if withContent {
 		columns += `, content`
@@ -143,7 +143,9 @@ func readDocument(ctx context.Context, tx *sql.Tx, documentID string, withConten
 	if err != nil {
 		return DocumentRecord{}, fmt.Errorf("query document: %w", err)
 	}
-	doc.IsSeed = isSeed == 1
+	if doc.Attributes, err = decodeAttributes(attributes); err != nil {
+		return DocumentRecord{}, fmt.Errorf("read document %s: %w", documentID, err)
+	}
 
 	return doc, nil
 }

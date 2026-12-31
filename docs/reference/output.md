@@ -6,7 +6,7 @@ See [CLI contracts and complete sample payloads](../integrators/json-contracts.m
 
 ## Common Output Conventions
 
-- `schemaVersion` is a string. Ordinary index and staged fill responses use `"2"`. Other current JSON results use `"1"`.
+- `schemaVersion` is a string. Every current JSON payload reports `"2"`.
 - `command` identifies the operation. Removal and staged management operations use distinct names even though the CLI subcommand is `index`.
 - `dbPath` can be absolute or echo the supplied path. See [example responses](../integrators/json-contracts.md).
 - **Data goes to stdout, diagnostics to stderr.** Every command that does work writes
@@ -112,7 +112,7 @@ An indexing failure writes no `finished` event; the error is the usual message o
 
 Text output prints `removed <n> documents of source <id> from <db>` and `documents remaining: <n>`. With `--json` the payload is:
 
-- `schemaVersion`: `"1"`
+- `schemaVersion`: `"2"`
 - `command`: `remove-source`
 - `dbPath`
 - `sourceId`
@@ -138,7 +138,7 @@ While a replacement exists, an ordinary `eris index` run and `--remove-source` a
 
 Per result block:
 
-- `<rank>. [<pageId>] <title> (chunk <chunkIndex>)`
+- `<rank>. [<externalId>] <title> (chunk <chunkIndex>)`
 - `score=<fused> lexical=<lexical> vector=<vector> fusion=<fusion>`
 - optional `context-range=<start>..<end> (<count> chunks)` when `--expand > 0`
 - `path=<localPath>`
@@ -148,7 +148,7 @@ After the result list, an optional facets block appears when `--facets` is used:
 
 ```text
 facets:
-- space: SRE=4, OPS=1
+- container: SRE=4, OPS=1
 - author: Ada Lovelace=3, Grace Hopper=2
 ```
 
@@ -258,10 +258,10 @@ Result object fields:
 - `rank`
 - `chunkId`
 - `documentId`
-- `pageId`
+- `externalId`: the source's own id for the document, such as a Confluence page id or a file's relative path
 - `title`
 - `localPath`
-- `spaceKey`
+- optional `containerKey`: the document's container, such as a Confluence space key
 - `sourceId`: the source the page came from; `documentId` is this id and the page key joined with a slash
 - `sourceType`: the type of that source: `file`, `folder`, `confluence2md`, `confluence` or `github`. A local document's `localPath` is its path below the source folder (a `file` source's is the file name); a remote document has an empty `localPath` and carries `sourceUrl` instead
 - `sourceUrl`
@@ -279,23 +279,25 @@ Result object fields:
 - `fusedScore`
 - `fusion`
 - optional `sourceWeight` when `--source-weight` or `query.source_weights` applied a weight other than 1 to this result's source. The weights used are echoed in `request.SourceWeights`
-- optional `metadata`: the crawler metadata of the result's document, omitted when none was reported. See [Document metadata](#document-metadata)
+- optional `metadata`: the document metadata, omitted when none was reported. See [Document metadata](#document-metadata)
 
 ### Document metadata
 
-The `metadata` object carries what the crawler reported about a document. The index stores
-an unreported value as an empty string or zero, which cannot be told apart from a reported
-zero, so every field is omitted at its zero value. An absent field means "none, or not
-reported", never "zero".
+The `metadata` object carries the document's common metadata and its connector
+attributes. Every field is omitted at its zero value, so an absent field means "none, or
+not reported", never "zero". A document with only attributes reported still carries the
+object; a document with nothing reported omits it.
 
-- `lastModifiedAt`, `createdAt`, `crawledAt`: timestamps as the crawler wrote them
-- `version`: the page version
+- `lastModifiedAt`, `createdAt`: timestamps as the crawler wrote them
 - `parentId`: the page id of the parent page
-- `depth`: crawl depth; omitted at zero, which is a seed page or a crawler that reported nothing
-- `isSeed`: present and `true` only for a page the crawl started from
 - `host`: the crawled site
 - `createdBy`, `modifiedBy`: creator and last modifier
-- `linksIn`, `linksOut`, `attachments`, `comments`: counts
+- `attachments`, `comments`: counts
+- optional `attributes`: a JSON object of connector-owned values. The Confluence
+  connectors store `depth` (crawl depth, a reported `0` is a seed page), `isSeed`
+  (reported as a boolean), `linksIn` and `linksOut` (counts), and `crawledAt` (the crawl
+  timestamp). A value the connector did not report is absent rather than zero. The object
+  is also what `--attributes` filters on.
 
 ## Explain Output (`query --explain`)
 
@@ -376,13 +378,13 @@ line per section, then the full content. With `--section N`: `document`, `title`
 
 Top-level fields:
 
-- `schemaVersion` (`"1"`)
+- `schemaVersion` (`"2"`)
 - `command` (`"document"`)
 - `dbPath`
 - `document` without `--section`, or `section` with it
 
-`document` fields: `documentId`, `pageId`, `title`, `sourceId`, `sourceType`, optional
-`spaceKey`, `localPath`, optional `sourceUrl`, optional `canonicalUrl`, optional `revision`,
+`document` fields: `documentId`, `externalId`, `title`, `sourceId`, `sourceType`, optional
+`containerKey`, `localPath`, optional `sourceUrl`, optional `canonicalUrl`, optional `revision`,
 optional `metadata`
 (see [Document metadata](#document-metadata)), `content` (the page text before chunking),
 `chars`, and `sections` (array of `index`, optional `breadcrumb`, `chars`).

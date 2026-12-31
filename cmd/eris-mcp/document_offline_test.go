@@ -61,7 +61,7 @@ func TestOfflineDocumentToolsReadWholeDocumentsAndSections(t *testing.T) {
 	}
 	hit, _ := results[0].(map[string]any)
 	metadata, _ := hit["metadata"].(map[string]any)
-	if hit["section"] != "Topic > Notes" || hit["sectionIndex"] != float64(4) || metadata["version"] != float64(7) {
+	if hit["section"] != "Topic > Notes" || hit["sectionIndex"] != float64(4) || hit["revision"] != "7" || hit["containerKey"] != "ENG" || metadata == nil {
 		t.Fatalf("hit = %v, want the second Notes section with the page metadata", hit)
 	}
 

@@ -8,13 +8,45 @@ import (
 	"github.com/gkoos/eris/internal/embedding/embeddingtest"
 )
 
+func TestRevisionOnlyChangeReplacesTheStoredRevision(t *testing.T) {
+	database := newTestDatabase(t)
+	ctx := context.Background()
+
+	doc := DocumentRecord{
+		ID: "1", ExternalID: "1", Title: "Deployment", LocalPath: "a.md", ContainerKey: "OPS",
+		LastModifiedAt: "2026-05-20T10:00:00Z", ContentHash: "h1", MetadataHash: "m1", Revision: "7",
+	}
+	chunks := []ChunkRecord{{ID: "1:000000", ChunkIndex: 0, Text: "body", ChunkHash: "c1"}}
+	if _, _, err := UpsertDocumentWithChunks(ctx, database, withSections(doc, chunks), chunks, ""); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	// Only the revision moved: the text, the metadata hash and the vectors did not change.
+	doc.Revision = "8"
+	status, written, err := UpsertDocumentWithChunks(ctx, database, withSections(doc, chunks), chunks, "")
+	if err != nil {
+		t.Fatalf("second upsert: %v", err)
+	}
+	if status != "metadata" || written != 0 {
+		t.Fatalf("status = %q, written = %d, want metadata with no chunk writes", status, written)
+	}
+	got, err := GetDocument(ctx, database, "1")
+	if err != nil {
+		t.Fatalf("get document: %v", err)
+	}
+	if got.Revision != "8" {
+		t.Fatalf("revision = %q, want the new revision stored", got.Revision)
+	}
+}
+
 func TestUpsertRefreshesMetadataWithoutRewritingChunks(t *testing.T) {
 	database := newTestDatabase(t)
 	ctx := context.Background()
 
 	doc := DocumentRecord{
-		ID: "1", PageID: "1", Title: "Deployment", LocalPath: "a.md", SpaceKey: "OPS",
-		LastModifiedAt: "2026-05-20T10:00:00Z", ContentHash: "h1", MetadataHash: "m1", Depth: 1,
+		ID: "1", ExternalID: "1", Title: "Deployment", LocalPath: "a.md", ContainerKey: "OPS",
+		LastModifiedAt: "2026-05-20T10:00:00Z", ContentHash: "h1", MetadataHash: "m1",
+		Attributes: map[string]any{AttrDepth: 1},
 	}
 	chunk := ChunkRecord{ID: "1:000000", ChunkIndex: 0, Text: "rollback steps", ChunkHash: "c1"}
 
@@ -37,8 +69,7 @@ func TestUpsertRefreshesMetadataWithoutRewritingChunks(t *testing.T) {
 	// A re-crawl that changed metadata only.
 	updated := doc
 	updated.Title = "Deployment renamed"
-	updated.Depth = 4
-	updated.IsSeed = true
+	updated.Attributes = map[string]any{AttrDepth: 4, AttrIsSeed: true}
 	updated.CreatedByName = "Ada Lovelace"
 	updated.MetadataHash = "m2"
 
@@ -50,13 +81,13 @@ func TestUpsertRefreshesMetadataWithoutRewritingChunks(t *testing.T) {
 		t.Fatalf("status = %q, written = %d, want metadata with no chunk writes", status, written)
 	}
 
-	var depth int
+	var attributes string
 	var createdBy string
-	if err := database.QueryRowContext(ctx, `SELECT depth, created_by_name FROM documents WHERE id = '1'`).Scan(&depth, &createdBy); err != nil {
+	if err := database.QueryRowContext(ctx, `SELECT attributes_json, created_by_name FROM documents WHERE id = '1'`).Scan(&attributes, &createdBy); err != nil {
 		t.Fatalf("read document: %v", err)
 	}
-	if depth != 4 || createdBy != "Ada Lovelace" {
-		t.Fatalf("depth = %d, created_by_name = %q, want the refreshed metadata", depth, createdBy)
+	if attributes != `{"depth":4,"isSeed":true}` || createdBy != "Ada Lovelace" {
+		t.Fatalf("attributes = %s, created_by_name = %q, want the refreshed metadata", attributes, createdBy)
 	}
 
 	var embeddings int
@@ -83,7 +114,7 @@ func TestUpsertSkipsAnUnchangedDocument(t *testing.T) {
 	ctx := context.Background()
 
 	doc := DocumentRecord{
-		ID: "1", PageID: "1", Title: "Deployment", LocalPath: "a.md", SpaceKey: "OPS",
+		ID: "1", ExternalID: "1", Title: "Deployment", LocalPath: "a.md", ContainerKey: "OPS",
 		LastModifiedAt: "2026-05-20T10:00:00Z", ContentHash: "h1", MetadataHash: "m1",
 	}
 	chunks := []ChunkRecord{{ID: "1:000000", ChunkIndex: 0, Text: "body", ChunkHash: "c1"}}
@@ -106,7 +137,7 @@ func TestUpsertRewritesWhenTheTextChanges(t *testing.T) {
 	ctx := context.Background()
 
 	doc := DocumentRecord{
-		ID: "1", PageID: "1", Title: "Deployment", LocalPath: "a.md", SpaceKey: "OPS",
+		ID: "1", ExternalID: "1", Title: "Deployment", LocalPath: "a.md", ContainerKey: "OPS",
 		LastModifiedAt: "2026-05-20T10:00:00Z", ContentHash: "h1", MetadataHash: "m1",
 		Sections: []SectionRecord{{Text: "old body"}},
 	}
@@ -149,13 +180,13 @@ func TestUpsertRewritesWhenAHeaderFieldMoves(t *testing.T) {
 		},
 		"space in the header": {
 			header:    EmbeddingHeader{Space: true},
-			mutate:    func(doc *DocumentRecord) { doc.SpaceKey = "ENG" },
+			mutate:    func(doc *DocumentRecord) { doc.ContainerKey = "ENG" },
 			want:      "updated",
 			wantWrite: 1,
 		},
 		"value the header skips": {
 			header:    EmbeddingHeader{Title: true},
-			mutate:    func(doc *DocumentRecord) { doc.SpaceKey = "ENG" },
+			mutate:    func(doc *DocumentRecord) { doc.ContainerKey = "ENG" },
 			want:      "metadata",
 			wantWrite: 0,
 		},
@@ -167,7 +198,7 @@ func TestUpsertRewritesWhenAHeaderFieldMoves(t *testing.T) {
 			ctx := context.Background()
 
 			doc := DocumentRecord{
-				ID: "1", PageID: "1", Title: "Deployment", LocalPath: "a.md", SpaceKey: "OPS",
+				ID: "1", ExternalID: "1", Title: "Deployment", LocalPath: "a.md", ContainerKey: "OPS",
 				LastModifiedAt: "2026-05-20T10:00:00Z", ContentHash: "h1", MetadataHash: "m1",
 			}
 			chunk := ChunkRecord{ID: "1:000000", ChunkIndex: 0, Text: "rollback steps", ChunkHash: "c1"}

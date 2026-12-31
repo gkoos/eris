@@ -80,7 +80,8 @@ func seedVectorBenchmark(b *testing.B, chunks, dim int) (*sql.DB, []float32) {
 
 	// The same statements UpsertDocumentWithChunks and UpsertEmbeddings run, minus the
 	// full-text table.
-	insertDocument := `INSERT INTO documents(id, ` + documentColumns + `, content_hash, metadata_hash, updated_at) VALUES(` + questionMarks(len(DocumentRecord{}.documentValues())+4) + `)`
+	columnCount := len(strings.Split(documentColumns, ","))
+	insertDocument := `INSERT INTO documents(id, ` + documentColumns + `, content_hash, metadata_hash, updated_at) VALUES(` + questionMarks(columnCount+4) + `)`
 	// SearchVector never reads sections; the one empty section per document only satisfies
 	// the chunks foreign key.
 	const insertSection = `INSERT INTO sections(document_id, section_index, text) VALUES(?, 0, '')`
@@ -95,30 +96,37 @@ func seedVectorBenchmark(b *testing.B, chunks, dim int) (*sql.DB, []float32) {
 		documentID := fmt.Sprintf("bench.test/%d", doc)
 		record := DocumentRecord{
 			ID:             documentID,
-			PageID:         documentID,
+			ExternalID:     documentID,
 			Title:          fmt.Sprintf("Benchmark document %d", doc),
 			LocalPath:      fmt.Sprintf("bench-%d.md", doc),
-			SpaceKey:       []string{"SFD", "OPS"}[doc%2],
+			ContainerKey:   []string{"SFD", "OPS"}[doc%2],
 			SourceURL:      "https://bench.test/wiki/spaces/SFD/pages/" + documentID,
 			CanonicalURL:   "https://bench.test/wiki/spaces/SFD/pages/" + documentID,
+			SourceType:     "confluence2md",
 			Host:           "bench.test",
 			LastModifiedAt: benchTimestamp,
 			CreatedAt:      benchTimestamp,
-			CrawledAt:      benchTimestamp,
 			ContentHash:    fmt.Sprintf("bench-content-%d", doc),
 			MetadataHash:   fmt.Sprintf("bench-metadata-%d", doc),
-			Version:        1,
-			Depth:          doc % 4,
+			Revision:       "1",
 			CreatedByName:  []string{"Ada Lovelace", "Grace Hopper"}[doc%2],
 			ModifiedByName: []string{"Grace Hopper", "Ada Lovelace"}[doc%2],
-			IsSeed:         doc%10 == 0,
-			LinkIn:         doc % 7,
-			LinkOut:        doc % 5,
 			Attachments:    doc % 3,
 			Comments:       doc % 2,
+			Attributes: map[string]any{
+				AttrDepth:     doc % 4,
+				AttrIsSeed:    doc%10 == 0,
+				AttrLinksIn:   doc % 7,
+				AttrLinksOut:  doc % 5,
+				AttrCrawledAt: benchTimestamp,
+			},
 		}
 
-		args := append([]any{record.ID}, record.documentValues()...)
+		values, err := record.documentValues()
+		if err != nil {
+			b.Fatalf("document values: %v", err)
+		}
+		args := append([]any{record.ID}, values...)
 		args = append(args, record.ContentHash, record.MetadataHash, benchTimestamp)
 		if _, err := tx.ExecContext(ctx, insertDocument, args...); err != nil {
 			b.Fatalf("insert document: %v", err)

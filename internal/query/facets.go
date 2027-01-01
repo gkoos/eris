@@ -5,8 +5,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-
-	"github.com/gkoos/eris/internal/db"
 )
 
 const (
@@ -68,7 +66,7 @@ func isFacetDimension(dimension string) bool {
 // value (a page the crawler reported no space or author for) adds no bucket. Author
 // buckets follow the --author filter: a page counts for its creator and for its last
 // modifier, so filtering by an author and faceting on authors agree.
-func buildFacets(dimensions []string, results []Result, candidates map[string]db.Candidate) Facets {
+func buildFacets(dimensions []string, results []Result) Facets {
 	if len(dimensions) == 0 {
 		return nil
 	}
@@ -80,7 +78,7 @@ func buildFacets(dimensions []string, results []Result, candidates map[string]db
 		counted := make(map[string]bool, len(results))
 
 		for _, result := range results {
-			for _, value := range facetValues(dimension, result, candidates) {
+			for _, value := range facetValues(dimension, result) {
 				key := facetKey(dimension, value)
 				documentKey := result.DocumentID + "\x00" + key
 				if counted[documentKey] {
@@ -119,8 +117,9 @@ func facetKey(dimension string, value string) string {
 
 // facetValues returns the bucket values one result contributes to a dimension. Container is
 // a single stored column; author can be two, because a page usually has a creator and a
-// different last modifier.
-func facetValues(dimension string, result Result, candidates map[string]db.Candidate) []string {
+// different last modifier. The authors come from the result's metadata, which already
+// carries the names the backing row reported.
+func facetValues(dimension string, result Result) []string {
 	switch dimension {
 	case FacetContainer:
 		if container := strings.TrimSpace(result.ContainerKey); container != "" {
@@ -131,13 +130,8 @@ func facetValues(dimension string, result Result, candidates map[string]db.Candi
 			return []string{source}
 		}
 	case FacetAuthor:
-		candidate, ok := candidates[result.ChunkID]
-		if !ok {
-			return nil
-		}
-
-		created := strings.TrimSpace(candidate.CreatedByName)
-		modified := strings.TrimSpace(candidate.ModifiedByName)
+		created := strings.TrimSpace(result.Metadata.CreatedBy)
+		modified := strings.TrimSpace(result.Metadata.ModifiedBy)
 		values := make([]string, 0, 2)
 		if created != "" {
 			values = append(values, created)

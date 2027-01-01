@@ -20,6 +20,7 @@ import (
 	"github.com/gkoos/eris/internal/embedding"
 	"github.com/gkoos/eris/internal/indexer"
 	"github.com/gkoos/eris/internal/query"
+	"github.com/gkoos/eris/internal/ranking"
 	"github.com/gkoos/eris/internal/service"
 )
 
@@ -578,9 +579,9 @@ func (a *App) runQuery(args []string) int {
 	configPath := registerConfigFlag(fs)
 	queryText := fs.String("q", "", "Query text")
 	mode := fs.String("mode", query.DefaultMode, "Retrieval mode: hybrid|lexical|vector")
-	fusion := fs.String("fusion", query.DefaultFusion, "Fusion mode: weighted|rrf")
-	alpha := fs.Float64("alpha", query.DefaultAlpha, "Weighted fusion alpha (0..1)")
-	rrfK := fs.Int("rrf-k", query.DefaultRRFK, "RRF k constant")
+	fusion := fs.String("fusion", ranking.DefaultFusion, "Fusion mode: weighted|rrf")
+	alpha := fs.Float64("alpha", ranking.DefaultAlpha, "Weighted fusion alpha (0..1)")
+	rrfK := fs.Int("rrf-k", ranking.DefaultRRFK, "RRF k constant")
 	topK := fs.Int("top-k", query.DefaultTopK, "Final result count")
 	offset := fs.Int("offset", 0, "Result offset within ranked list")
 	limit := fs.Int("limit", 0, "Result limit after offset (defaults to --top-k)")
@@ -766,7 +767,7 @@ func (a *App) runQuery(args []string) int {
 		fmt.Fprintln(os.Stderr, err.Error())
 		return exitCodeInvalidUsage
 	}
-	priorList, err := query.ParsePriors(*priors)
+	priorList, err := ranking.ParsePriors(*priors)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "query: %v\n", err)
 		return exitCodeInvalidUsage
@@ -841,7 +842,7 @@ func (a *App) runQuery(args []string) int {
 			HasAttachments: *hasAttachments,
 			UpdatedSince:   updatedSinceValue,
 		},
-		Priors: query.PriorConfig{
+		Priors: ranking.PriorConfig{
 			Priors:          priorList,
 			Strength:        *priorStrength,
 			RecencyHalfLife: halfLife,
@@ -1748,7 +1749,7 @@ func resolveSourceWeights(fileQuery *config.Query, specs []string) (map[string]f
 		weights[strings.TrimSpace(id)] = weight
 	}
 
-	if err := query.ValidateSourceWeights(weights); err != nil {
+	if err := ranking.ValidateSourceWeights(weights); err != nil {
 		return nil, fmt.Errorf("--source-weight: %w", err)
 	}
 

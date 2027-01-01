@@ -28,24 +28,18 @@ func TestParseFacetsNormalizesAndRejectsUnknown(t *testing.T) {
 
 func TestBuildFacetsCountsDocumentsOncePerDimension(t *testing.T) {
 	results := []Result{
-		{DocumentID: "d1", ChunkID: "d1:0", ContainerKey: "ENG"},
-		{DocumentID: "d1", ChunkID: "d1:1", ContainerKey: "ENG"},
-		{DocumentID: "d2", ChunkID: "d2:0", ContainerKey: "ENG"},
-		{DocumentID: "d3", ChunkID: "d3:0", ContainerKey: ""},
-	}
-	candidates := map[string]db.Candidate{
 		// Two chunks of one page count once, and the same person in both roles
 		// counts once even when the crawler cased the names differently.
-		"d1:0": {CreatedByName: "Ada Lovelace", ModifiedByName: "ada lovelace"},
-		"d1:1": {CreatedByName: "Ada Lovelace", ModifiedByName: "ada lovelace"},
+		{DocumentID: "d1", ChunkID: "d1:0", ContainerKey: "ENG", Metadata: authors("Ada Lovelace", "ada lovelace")},
+		{DocumentID: "d1", ChunkID: "d1:1", ContainerKey: "ENG", Metadata: authors("Ada Lovelace", "ada lovelace")},
 		// A creator and a different last modifier are two buckets, which is what
 		// --author matches.
-		"d2:0": {CreatedByName: "Grace Hopper", ModifiedByName: "Ada Lovelace"},
+		{DocumentID: "d2", ChunkID: "d2:0", ContainerKey: "ENG", Metadata: authors("Grace Hopper", "Ada Lovelace")},
 		// A page with no author metadata contributes no author bucket.
-		"d3:0": {},
+		{DocumentID: "d3", ChunkID: "d3:0", ContainerKey: ""},
 	}
 
-	facets := buildFacets([]string{FacetContainer, FacetAuthor}, results, candidates)
+	facets := buildFacets([]string{FacetContainer, FacetAuthor}, results)
 
 	wantSpaces := map[string]int{"ENG": 2}
 	if !reflect.DeepEqual(facets[FacetContainer], wantSpaces) {
@@ -57,24 +51,26 @@ func TestBuildFacetsCountsDocumentsOncePerDimension(t *testing.T) {
 		t.Fatalf("author facets = %v, want %v", facets[FacetAuthor], wantAuthors)
 	}
 
-	if facets := buildFacets(nil, results, candidates); facets != nil {
+	if facets := buildFacets(nil, results); facets != nil {
 		t.Fatalf("expected no facets when nothing was requested, got %v", facets)
 	}
+}
+
+// authors builds the result metadata a page with the given creator and last modifier
+// carries. Facets read the names from the result metadata, not from the backing row.
+func authors(createdBy, modifiedBy string) db.DocumentMetadata {
+	return db.DocumentMetadata{CreatedBy: createdBy, ModifiedBy: modifiedBy}
 }
 
 func TestBuildFacetsKeepsSpaceCaseExact(t *testing.T) {
 	// --space filters with case-sensitive equality, so merging ENG and eng would
 	// report a count that filtering by either spelling cannot reproduce.
 	results := []Result{
-		{DocumentID: "d1", ChunkID: "d1:0", ContainerKey: "ENG"},
-		{DocumentID: "d2", ChunkID: "d2:0", ContainerKey: "eng"},
-	}
-	candidates := map[string]db.Candidate{
-		"d1:0": {CreatedByName: "Ada Lovelace", ModifiedByName: "Ada Lovelace"},
-		"d2:0": {CreatedByName: "ada lovelace", ModifiedByName: "ada lovelace"},
+		{DocumentID: "d1", ChunkID: "d1:0", ContainerKey: "ENG", Metadata: authors("Ada Lovelace", "Ada Lovelace")},
+		{DocumentID: "d2", ChunkID: "d2:0", ContainerKey: "eng", Metadata: authors("ada lovelace", "ada lovelace")},
 	}
 
-	facets := buildFacets([]string{FacetContainer, FacetAuthor}, results, candidates)
+	facets := buildFacets([]string{FacetContainer, FacetAuthor}, results)
 
 	wantSpaces := map[string]int{"ENG": 1, "eng": 1}
 	if !reflect.DeepEqual(facets[FacetContainer], wantSpaces) {

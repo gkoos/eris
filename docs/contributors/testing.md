@@ -32,7 +32,7 @@ The tests check local links and simple heading anchors, JSON blocks, CLI referen
 | Extraction | `go test ./internal/extract/... ./internal/indexer/... ./cmd/eris` | Synthetic files, registration, partial text, malformed input |
 | Publication | `go test ./internal/service -run 'Rollback\|Rebuild\|Scoped\|SourceState\|Failure' -count=1` | Previously visible content, retained IDs and committed state |
 | SQLite | `go test ./internal/db -count=1` | Schema refusal, locking, read snapshots and replacement |
-| Ranking | `go test ./internal/query ./internal/embedding -count=1` | Fusion, filters, facets, provider identity and weights |
+| Ranking | `go test ./internal/ranking ./internal/query ./internal/embedding -count=1` | Fusion, priors, filters, facets, provider identity and weights |
 | Public API | `go test ./pkg/indexerapi -count=1` | Settings, wrappers, errors and missing documents |
 | CLI | `go test ./internal/cli -count=1` | Flags, output, exit status, stdout and stderr |
 | MCP | `go test ./cmd/eris-mcp -count=1` | Offline tool handlers, aliases and the stdio smoke test |

@@ -1,4 +1,4 @@
-package query
+package ranking
 
 import (
 	"fmt"
@@ -93,7 +93,7 @@ type PriorConfig struct {
 	Now time.Time
 }
 
-// enabled reports whether any prior needs to run.
+// Enabled reports whether any prior needs to run.
 func (c PriorConfig) Enabled() bool { return len(c.Priors) > 0 }
 
 // Resolved fills the zero values with their defaults and clamps the strength, so
@@ -171,4 +171,30 @@ func recencyValue(lastModifiedAt string, now time.Time, halfLife time.Duration) 
 	age := max(now.Sub(modified), 0)
 
 	return 1 / (1 + age.Hours()/halfLife.Hours())
+}
+
+// applyPriors folds the metadata signals into every fused score.
+//
+// The adjustment is multiplicative and bounded by the configured strength, which
+// keeps it meaningful for both fusion modes: a weighted score near 1.0 and an RRF
+// score near 0.03 scale the same way, and a prior can never outrank a clearly better
+// text match. The mean of the enabled prior values is used, so enabling another prior
+// does not inflate the boost. Every ranked candidate carries its backing row, so the
+// signals are read from it directly.
+func applyPriors(config PriorConfig, combined map[string]*RankedCandidate) {
+	resolved := config.Resolved()
+
+	for _, result := range combined {
+		factors := resolved.Values(result.Candidate)
+		total := 0.0
+		for _, value := range factors {
+			total += value
+		}
+		mean := total / float64(len(factors))
+
+		boost := result.Fused * resolved.Strength * mean
+		result.Fused += boost
+		result.MetadataBoost = boost
+		result.MetadataFactors = factors
+	}
 }

@@ -1,4 +1,4 @@
-package query
+package ranking
 
 import (
 	"math"
@@ -33,5 +33,13 @@ func TestValidateSourceWeights(t *testing.T) {
 				t.Fatalf("err = %v, want a source weight error", err)
 			}
 		})
+	}
+}
+
+// TestValidateSourceWeightsAcceptsUnknownSources pins the documented acceptance of a
+// source id the index does not hold: the same weights are configured for several indexes.
+func TestValidateSourceWeightsAcceptsUnknownSources(t *testing.T) {
+	if err := ValidateSourceWeights(map[string]float64{"not-in-this-index": 2}); err != nil {
+		t.Fatalf("an unknown source id must be accepted: %v", err)
 	}
 }

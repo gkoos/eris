@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/gkoos/eris/internal/db"
 	"github.com/gkoos/eris/internal/embedding"
+	"github.com/gkoos/eris/internal/ranking"
 )
 
 // Modes lists the retrieval modes a request may select, in documentation order.
@@ -52,7 +52,7 @@ type Request struct {
 	Embedding embedding.Options `json:"-"`
 	// Priors are the metadata ranking signals to apply. They are empty by default,
 	// which leaves ranking exactly as text relevance and fusion produced it.
-	Priors PriorConfig `json:"-"`
+	Priors ranking.PriorConfig `json:"-"`
 }
 
 type Result struct {
@@ -132,7 +132,7 @@ func RunWithFacets(ctx context.Context, database *sql.DB, provider embedding.Pro
 	if req.Text == "" {
 		return Response{}, nil
 	}
-	if err := ValidateSourceWeights(req.SourceWeights); err != nil {
+	if err := ranking.ValidateSourceWeights(req.SourceWeights); err != nil {
 		return Response{}, err
 	}
 	// An attribute filter this index cannot evaluate is refused before a query vector is
@@ -163,10 +163,10 @@ func RunWithFacets(ctx context.Context, database *sql.DB, provider embedding.Pro
 		req.MaxPerPage = 0
 	}
 	if req.Alpha < 0 || req.Alpha > 1 {
-		req.Alpha = 0.70
+		req.Alpha = ranking.DefaultAlpha
 	}
 	if req.RRFK <= 0 {
-		req.RRFK = 60
+		req.RRFK = ranking.DefaultRRFK
 	}
 	if req.Priors.Enabled() {
 		// Resolve once, so every result and the explain output see the same defaults.
@@ -241,7 +241,14 @@ func searchSnapshot(ctx context.Context, ex db.Executor, provider embedding.Prov
 		}
 	}
 
-	allResults, candidates := fuseWithCandidates(req, lexical, vector)
+	allResults := projectResults(ranking.Rank(ranking.Config{
+		Mode:          req.Mode,
+		Fusion:        req.Fusion,
+		Alpha:         req.Alpha,
+		RRFK:          req.RRFK,
+		SourceWeights: req.SourceWeights,
+		Priors:        req.Priors,
+	}, lexical, vector))
 	// Grouping collapses each page to its best chunk before the cap runs, which is
 	// why --max-per-page is a no-op in this mode: there is already one row per
 	// document, and chunkCount still reports every chunk that matched.
@@ -254,7 +261,7 @@ func searchSnapshot(ctx context.Context, ex db.Executor, provider embedding.Prov
 	// Facets describe the matching set, not the returned page, so they are counted
 	// before truncation. Every shaping stage above only removes duplicate chunks of
 	// one document, which cannot change a document count.
-	facets := buildFacets(req.Facets, allResults, candidates)
+	facets := buildFacets(req.Facets, allResults)
 	if len(allResults) > req.TopK {
 		allResults = allResults[:req.TopK]
 	}
@@ -350,220 +357,49 @@ func applyExpansion(ctx context.Context, database db.Executor, results []Result,
 	return nil
 }
 
-func fuse(req Request, lexical, vector []db.Candidate) []Result {
-	results, _ := fuseWithCandidates(req, lexical, vector)
+// projectResults turns the ranked candidates into the results a query returns. The
+// backing row supplies the document fields and the ranking supplies the scores, so the
+// response contract does not depend on how the candidates were scored.
+func projectResults(ranked []ranking.RankedCandidate) []Result {
+	results := make([]Result, 0, len(ranked))
+	for _, candidate := range ranked {
+		results = append(results, projectResult(candidate))
+	}
 
 	return results
 }
 
-// fuseWithCandidates returns the ranked results and the candidate rows behind them, so
-// stages that need metadata fusion already read (facets, priors) do not query again.
-func fuseWithCandidates(req Request, lexical, vector []db.Candidate) ([]Result, map[string]db.Candidate) {
-	// A channel only speaks when it scored something: both BM25 (negated, so higher
-	// is better) and cosine similarity treat zero as "no signal". Filtering here,
-	// on the raw score, keeps the weakest real match, which min-max normalisation
-	// maps to exactly zero and the previous version then dropped.
-	lexical = withSignal(lexical, func(c db.Candidate) float64 { return c.LexicalScoreRaw })
-	vector = withSignal(vector, func(c db.Candidate) float64 { return c.VectorScoreRaw })
+// projectResult is the one place the ranking's score components and the stored document
+// fields meet. Every field the response carries is copied from the backing row, and the
+// scores travel as the ranking reported them.
+func projectResult(rc ranking.RankedCandidate) Result {
+	c := rc.Candidate
 
-	// Source weights scale the raw scores before they are normalised; rank fusion has no
-	// raw scores, so it is weighted after fusion instead.
-	if !usesRRF(req) {
-		lexical = scaleRawScores(lexical, req.SourceWeights, func(c *db.Candidate, w float64) { c.LexicalScoreRaw *= w })
-		vector = scaleRawScores(vector, req.SourceWeights, func(c *db.Candidate, w float64) { c.VectorScoreRaw *= w })
+	return Result{
+		ChunkID:         c.ChunkID,
+		DocumentID:      c.DocumentID,
+		ExternalID:      c.ExternalID,
+		Title:           c.Title,
+		LocalPath:       c.LocalPath,
+		ContainerKey:    c.ContainerKey,
+		SourceID:        c.SourceID,
+		SourceType:      c.SourceType,
+		SourceURL:       c.SourceURL,
+		CanonicalURL:    c.CanonicalURL,
+		Revision:        c.Revision,
+		ChunkText:       c.ChunkText,
+		ChunkIndex:      c.ChunkIndex,
+		Section:         c.Section,
+		SectionIndex:    c.SectionIndex,
+		Metadata:        c.Metadata(),
+		Lexical:         rc.Lexical,
+		Vector:          rc.Vector,
+		Fused:           rc.Fused,
+		Fusion:          rc.Fusion,
+		MetadataBoost:   rc.MetadataBoost,
+		SourceWeight:    rc.SourceWeight,
+		MetadataFactors: rc.MetadataFactors,
 	}
-
-	lexNorm := normalizeScores(lexical, func(c db.Candidate) float64 { return c.LexicalScoreRaw })
-	vecNorm := normalizeScores(vector, func(c db.Candidate) float64 { return c.VectorScoreRaw })
-
-	combined := map[string]*Result{}
-	// candidates remembers the row behind every result, so priors can read the
-	// metadata long after the channel lists have been consumed.
-	candidates := map[string]db.Candidate{}
-	merge := func(c db.Candidate) *Result {
-		if existing, ok := combined[c.ChunkID]; ok {
-			return existing
-		}
-		candidates[c.ChunkID] = c
-		r := &Result{
-			ChunkID:      c.ChunkID,
-			DocumentID:   c.DocumentID,
-			ExternalID:   c.ExternalID,
-			Title:        c.Title,
-			LocalPath:    c.LocalPath,
-			ContainerKey: c.ContainerKey,
-			SourceID:     c.SourceID,
-			SourceType:   c.SourceType,
-			SourceURL:    c.SourceURL,
-			CanonicalURL: c.CanonicalURL,
-			Revision:     c.Revision,
-			ChunkText:    c.ChunkText,
-			ChunkIndex:   c.ChunkIndex,
-			Section:      c.Section,
-			SectionIndex: c.SectionIndex,
-			Metadata:     c.Metadata(),
-		}
-		if weight, ok := req.SourceWeights[c.SourceID]; ok && weight != 1 {
-			r.SourceWeight = weight
-		}
-		combined[c.ChunkID] = r
-		return r
-	}
-
-	for _, c := range lexical {
-		r := merge(c)
-		r.Lexical = lexNorm[c.ChunkID]
-	}
-	for _, c := range vector {
-		r := merge(c)
-		r.Vector = vecNorm[c.ChunkID]
-	}
-
-	if req.Mode == "lexical" {
-		for _, r := range combined {
-			r.Fused = r.Lexical
-			r.Fusion = "lexical"
-		}
-	} else if req.Mode == "vector" {
-		for _, r := range combined {
-			r.Fused = r.Vector
-			r.Fusion = "vector"
-		}
-	} else if req.Fusion == "rrf" {
-		rrf(req, lexical, vector, combined)
-	} else {
-		for _, r := range combined {
-			r.Fused = req.Alpha*r.Lexical + (1-req.Alpha)*r.Vector
-			r.Fusion = "weighted"
-		}
-	}
-
-	// Priors run after fusion and before truncation, so they can reorder the
-	// candidates that fusion produced but never invent relevance of their own.
-	if req.Priors.Enabled() {
-		applyPriors(req.Priors, combined, candidates)
-	}
-	if usesRRF(req) {
-		weightRankedScores(req.SourceWeights, combined, candidates)
-	}
-
-	out := make([]Result, 0, len(combined))
-	for _, r := range combined {
-		out = append(out, *r)
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Fused == out[j].Fused {
-			return out[i].ChunkID < out[j].ChunkID
-		}
-		return out[i].Fused > out[j].Fused
-	})
-
-	return out, candidates
-}
-
-func rrf(req Request, lexical, vector []db.Candidate, combined map[string]*Result) {
-	ranksL := rankMap(lexical)
-	ranksV := rankMap(vector)
-	for chunkID, r := range combined {
-		score := 0.0
-		if rank, ok := ranksL[chunkID]; ok {
-			score += 1.0 / float64(req.RRFK+rank)
-		}
-		if rank, ok := ranksV[chunkID]; ok {
-			score += 1.0 / float64(req.RRFK+rank)
-		}
-		r.Fused = score
-		r.Fusion = "rrf"
-	}
-}
-
-// applyPriors folds the metadata signals into every fused score.
-//
-// The adjustment is multiplicative and bounded by the configured strength, which
-// keeps it meaningful for both fusion modes: a weighted score near 1.0 and an RRF
-// score near 0.03 scale the same way, and a prior can never outrank a clearly better
-// text match. The mean of the enabled prior values is used, so enabling another prior
-// does not inflate the boost.
-func applyPriors(config PriorConfig, combined map[string]*Result, candidates map[string]db.Candidate) {
-	resolved := config.Resolved()
-
-	for chunkID, result := range combined {
-		candidate, ok := candidates[chunkID]
-		if !ok {
-			continue
-		}
-
-		factors := resolved.Values(candidate)
-		total := 0.0
-		for _, value := range factors {
-			total += value
-		}
-		mean := total / float64(len(factors))
-
-		boost := result.Fused * resolved.Strength * mean
-		result.Fused += boost
-		result.MetadataBoost = boost
-		result.MetadataFactors = factors
-	}
-}
-
-// withSignal keeps the candidates a channel actually scored, dropping the rows it
-// returned with no similarity at all.
-func withSignal(candidates []db.Candidate, selector func(db.Candidate) float64) []db.Candidate {
-	kept := make([]db.Candidate, 0, len(candidates))
-	for _, c := range candidates {
-		if selector(c) > 0 {
-			kept = append(kept, c)
-		}
-	}
-
-	return kept
-}
-
-func rankMap(candidates []db.Candidate) map[string]int {
-	m := map[string]int{}
-	for i, c := range candidates {
-		if _, exists := m[c.ChunkID]; !exists {
-			m[c.ChunkID] = i + 1
-		}
-	}
-	return m
-}
-
-func normalizeScores(candidates []db.Candidate, selector func(db.Candidate) float64) map[string]float64 {
-	out := map[string]float64{}
-	if len(candidates) == 0 {
-		return out
-	}
-	min := selector(candidates[0])
-	max := min
-	for _, c := range candidates {
-		v := selector(c)
-		if v < min {
-			min = v
-		}
-		if v > max {
-			max = v
-		}
-	}
-	if max == min {
-		for _, c := range candidates {
-			if max <= 0 {
-				// Every candidate scored zero, so this channel carries no signal.
-				// Reporting 0 (rather than 1) keeps them out of the results
-				// instead of ranking them all equally.
-				out[c.ChunkID] = 0
-				continue
-			}
-			out[c.ChunkID] = 1
-		}
-		return out
-	}
-	for _, c := range candidates {
-		v := selector(c)
-		out[c.ChunkID] = (v - min) / (max - min)
-	}
-	return out
 }
 
 // verifyEmbeddingIdentity refuses to compare vectors from different spaces. The

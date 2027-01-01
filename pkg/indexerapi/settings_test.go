@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gkoos/eris/internal/query"
+	"github.com/gkoos/eris/internal/ranking"
 )
 
 func writeSettings(t *testing.T, body string) string {
@@ -84,7 +84,7 @@ query:
 	if req.Fusion != "weighted" || req.CandidateK != 50 {
 		t.Fatalf("keys the file omits must keep the built-in default: %+v", req)
 	}
-	if got := req.Priors.Priors; len(got) != 2 || got[0] != query.PriorRecency || got[1] != query.PriorSeed {
+	if got := req.Priors.Priors; len(got) != 2 || got[0] != ranking.PriorRecency || got[1] != ranking.PriorSeed {
 		t.Fatalf("priors = %v, want [recency seed]", got)
 	}
 	if req.Priors.Strength != 0.3 || req.Priors.RecencyHalfLife != 30*24*time.Hour {

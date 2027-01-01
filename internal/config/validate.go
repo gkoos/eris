@@ -8,6 +8,7 @@ import (
 
 	"github.com/gkoos/eris/internal/embedding"
 	"github.com/gkoos/eris/internal/query"
+	"github.com/gkoos/eris/internal/ranking"
 )
 
 // validate rejects values that are wrong in any context. Checks that depend on
@@ -59,7 +60,7 @@ func (f File) validateQuery() error {
 	}
 
 	if q.Priors != nil {
-		if _, err := query.ParsePriors(strings.Join(q.Priors, ",")); err != nil {
+		if _, err := ranking.ParsePriors(strings.Join(q.Priors, ",")); err != nil {
 			return fmt.Errorf("query.priors: %w", err)
 		}
 	}
@@ -118,7 +119,7 @@ func (q *Query) SourceWeightMap() (map[string]float64, error) {
 		}
 		weights[id] = entry.Weight
 	}
-	if err := query.ValidateSourceWeights(weights); err != nil {
+	if err := ranking.ValidateSourceWeights(weights); err != nil {
 		return nil, err
 	}
 

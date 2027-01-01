@@ -8,6 +8,7 @@ import (
 	"github.com/gkoos/eris/internal/config"
 	"github.com/gkoos/eris/internal/embedding"
 	"github.com/gkoos/eris/internal/query"
+	"github.com/gkoos/eris/internal/ranking"
 )
 
 type EmbeddingOptions = embedding.Options
@@ -48,9 +49,9 @@ func (s *Settings) DBPath() string {
 func (s *Settings) QueryDefaults() (QueryRequest, error) {
 	req := QueryRequest{
 		Mode:       query.DefaultMode,
-		Fusion:     query.DefaultFusion,
-		Alpha:      query.DefaultAlpha,
-		RRFK:       query.DefaultRRFK,
+		Fusion:     ranking.DefaultFusion,
+		Alpha:      ranking.DefaultAlpha,
+		RRFK:       ranking.DefaultRRFK,
 		TopK:       query.DefaultTopK,
 		CandidateK: query.DefaultCandidateK,
 	}
@@ -79,7 +80,7 @@ func (s *Settings) QueryDefaults() (QueryRequest, error) {
 		req.Expand = *fileQuery.Expand
 	}
 
-	priors, err := query.ParsePriors(strings.Join(fileQuery.Priors, ","))
+	priors, err := ranking.ParsePriors(strings.Join(fileQuery.Priors, ","))
 	if err != nil {
 		return QueryRequest{}, fmt.Errorf("query.priors: %w", err)
 	}

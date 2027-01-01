@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gkoos/eris/internal/query"
+	"github.com/gkoos/eris/internal/ranking"
 )
 
 func TestLargestAllowedWeightStaysFiniteInEveryMode(t *testing.T) {
@@ -19,7 +20,7 @@ func TestLargestAllowedWeightStaysFiniteInEveryMode(t *testing.T) {
 		"hybrid + rrf": {Text: "banana", Mode: "hybrid", Fusion: "rrf", TopK: 5, CandidateK: 10},
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, weight := range []float64{query.MaxSourceWeight, query.MinSourceWeight} {
+			for _, weight := range []float64{ranking.MaxSourceWeight, ranking.MinSourceWeight} {
 				req := base
 				req.SourceWeights = map[string]float64{"weak": weight}
 
@@ -44,7 +45,7 @@ func TestQueryRejectsWeightsOutsideTheSupportedRange(t *testing.T) {
 
 	// A weight of 1e308 on a raw score of 4 overflows to infinity, and normalising that
 	// gives NaN; the range is what keeps it from reaching the ranking.
-	for _, weight := range []float64{1e308, query.MaxSourceWeight * 10, query.MinSourceWeight / 10} {
+	for _, weight := range []float64{1e308, ranking.MaxSourceWeight * 10, ranking.MinSourceWeight / 10} {
 		_, err := Query(t.Context(), dbPath, query.Request{
 			Text: "banana", Mode: "lexical", TopK: 5, CandidateK: 10,
 			SourceWeights: map[string]float64{"weak": weight},
@@ -58,13 +59,13 @@ func TestQueryRejectsWeightsOutsideTheSupportedRange(t *testing.T) {
 func TestRankFusionWeightScalesTheMetadataBoostWithTheScore(t *testing.T) {
 	dbPath := indexStrongAndWeak(t)
 
-	priors, err := query.ParsePriors("recency")
+	priors, err := ranking.ParsePriors("recency")
 	if err != nil {
 		t.Fatalf("parse priors: %v", err)
 	}
 	base := query.Request{
 		Text: "banana", Mode: "hybrid", Fusion: "rrf", TopK: 5, CandidateK: 10,
-		Priors: query.PriorConfig{Priors: priors, Strength: 0.5, Now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)},
+		Priors: ranking.PriorConfig{Priors: priors, Strength: 0.5, Now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)},
 	}
 
 	const weight = 2.0

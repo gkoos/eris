@@ -22,6 +22,8 @@ flowchart TD
     api --> query[internal/query]
     query --> db
     query --> embed[internal/embedding]
+    query --> ranking[internal/ranking]
+    ranking --> db
     db --> sqlite[(SQLite)]
 ```
 
@@ -35,7 +37,8 @@ flowchart TD
 | [internal/extract](../../internal/extract/) | Parser registry, format readers and extraction outcomes | A document format |
 | [internal/embedding](../../internal/embedding/) | Providers, input preparation, vector identity and capabilities | A model adapter |
 | [internal/db](../../internal/db/) | Schema, transactions, persistence, locking and candidate searches | An indexed filter column |
-| [internal/query](../../internal/query/) | Fusion, priors, facets, result shaping and expansion | Ranking or pagination |
+| [internal/query](../../internal/query/) | Candidate retrieval and orchestration, facets, result shaping and expansion | Retrieval orchestration or pagination |
+| [internal/ranking](../../internal/ranking/) | In-memory scoring: source weights, fusion, metadata priors and ordering | A scoring default or a prior |
 | [pkg/indexerapi](../../pkg/indexerapi/) | Public settings and reads, database verification and typed responses | A public document field |
 | [cmd/eris-mcp](../../cmd/eris-mcp/) | Stdio protocol, argument mapping, tool responses and paging | A new tool argument |
 
@@ -79,7 +82,7 @@ A run record can exist before any document changes commit. The service prepares 
 
 1. CLI handlers resolve flags and configuration. The MCP server resolves tool arguments and settings per request. Go applications can build a request directly.
 2. [Public reads](../integrators/go-api.md) open the database under a shared lock and verify the schema. Statistics and document reads use their own access paths. A source lookup reads the latest committed result without rescanning the origin.
-3. Search prepares a query vector when necessary, then retrieves and shapes candidates in a single read snapshot. The [retrieval guide](retrieval.md) explains the order of operations.
+3. Search prepares a query vector when necessary, then retrieves and shapes candidates in a single read snapshot. Scoring is a separate in-memory step in [internal/ranking](../../internal/ranking/), which needs no database or provider. The [retrieval guide](retrieval.md) explains the order of operations.
 4. Each adapter builds its own envelope. Keep [CLI contracts](../integrators/json-contracts.md) and [MCP responses](../integrators/mcp-reference.md) covered when changing shared types.
 
 ## Follow a change across packages

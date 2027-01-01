@@ -1,4 +1,4 @@
-package query
+package ranking
 
 import (
 	"math"
@@ -108,33 +108,6 @@ func TestPriorConfigResolvesDefaultsAndClampsStrength(t *testing.T) {
 	}
 }
 
-func TestParseAge(t *testing.T) {
-	cases := map[string]time.Duration{
-		"":      0,
-		"30d":   30 * 24 * time.Hour,
-		"2w":    14 * 24 * time.Hour,
-		"1 day": 24 * time.Hour,
-		"12h":   12 * time.Hour,
-		"90m":   90 * time.Minute,
-	}
-
-	for value, want := range cases {
-		t.Run("age "+value, func(t *testing.T) {
-			got, err := ParseAge(value)
-			if err != nil {
-				t.Fatalf("ParseAge(%q): %v", value, err)
-			}
-			if got != want {
-				t.Fatalf("ParseAge(%q) = %v, want %v", value, got, want)
-			}
-		})
-	}
-
-	if _, err := ParseAge("soon"); err == nil {
-		t.Fatal("expected an error for an unparsable age")
-	}
-}
-
 func TestApplyPriorsIsBoundedMultiplicativeAndExplained(t *testing.T) {
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
 	config := PriorConfig{
@@ -144,12 +117,11 @@ func TestApplyPriorsIsBoundedMultiplicativeAndExplained(t *testing.T) {
 		Now:             now,
 	}
 
-	combined := map[string]*Result{"1:000000": {ChunkID: "1:000000", Fused: 0.5}}
 	seed := crawlCandidate(map[string]any{db.AttrIsSeed: true})
 	seed.ChunkID, seed.LastModifiedAt = "1:000000", "2026-03-24T12:00:00Z"
-	candidates := map[string]db.Candidate{"1:000000": seed}
+	combined := map[string]*RankedCandidate{"1:000000": {Candidate: seed, Fused: 0.5}}
 
-	applyPriors(config, combined, candidates)
+	applyPriors(config, combined)
 
 	result := combined["1:000000"]
 	// mean(seed=1, recency=0.5) = 0.75, so the score grows by 0.5*0.2*0.75 = 0.075.
@@ -168,28 +140,19 @@ func TestApplyPriorsIsBoundedMultiplicativeAndExplained(t *testing.T) {
 	}
 }
 
-func TestApplyPriorsSkipsUnknownCandidates(t *testing.T) {
-	combined := map[string]*Result{"1:000000": {ChunkID: "1:000000", Fused: 0.5}}
-	applyPriors(PriorConfig{Priors: []Prior{PriorSeed}}, combined, map[string]db.Candidate{})
-
-	if got := combined["1:000000"].Fused; got != 0.5 {
-		t.Fatalf("fused = %v, want the score untouched", got)
-	}
-}
-
-func TestFuseReordersWithinThePriorBound(t *testing.T) {
+func TestRankReordersWithinThePriorBound(t *testing.T) {
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
 	candidates := []db.Candidate{
 		{ChunkID: "a", LexicalScoreRaw: 10, LastModifiedAt: "2020-01-01T00:00:00Z"},
 		{ChunkID: "b", LexicalScoreRaw: 10, LastModifiedAt: "2026-09-19T12:00:00Z"},
 	}
 
-	plain := fuse(Request{Mode: "lexical"}, candidates, nil)
-	if plain[0].ChunkID != "a" {
-		t.Fatalf("without priors the chunk id breaks the tie, got %s first", plain[0].ChunkID)
+	plain := Rank(Config{Mode: "lexical"}, candidates, nil)
+	if plain[0].Candidate.ChunkID != "a" {
+		t.Fatalf("without priors the chunk id breaks the tie, got %s first", plain[0].Candidate.ChunkID)
 	}
 
-	boosted := fuse(Request{
+	boosted := Rank(Config{
 		Mode: "lexical",
 		Priors: PriorConfig{
 			Priors:          []Prior{PriorRecency},
@@ -198,8 +161,8 @@ func TestFuseReordersWithinThePriorBound(t *testing.T) {
 			Now:             now,
 		},
 	}, candidates, nil)
-	if boosted[0].ChunkID != "b" {
-		t.Fatalf("with the recency prior the fresh page must lead, got %s first", boosted[0].ChunkID)
+	if boosted[0].Candidate.ChunkID != "b" {
+		t.Fatalf("with the recency prior the fresh page must lead, got %s first", boosted[0].Candidate.ChunkID)
 	}
 	// Recency decays asymptotically, so a very old page keeps a sliver of signal: what
 	// matters is that it gains far less than a fresh one.
@@ -211,27 +174,27 @@ func TestFuseReordersWithinThePriorBound(t *testing.T) {
 	}
 }
 
-func TestFuseWithoutPriorsLeavesScoresUntouched(t *testing.T) {
+func TestRankWithoutPriorsLeavesScoresUntouched(t *testing.T) {
 	candidates := []db.Candidate{
 		{ChunkID: "a", LexicalScoreRaw: 10, SourceType: "confluence2md", Attributes: map[string]any{db.AttrIsSeed: true, db.AttrDepth: 0}},
 		{ChunkID: "b", LexicalScoreRaw: 4, SourceType: "confluence2md", Attributes: map[string]any{db.AttrDepth: 3}},
 	}
 
-	plain := fuse(Request{Mode: "lexical"}, candidates, nil)
-	withEmptyConfig := fuse(Request{Mode: "lexical", Priors: PriorConfig{}}, candidates, nil)
+	plain := Rank(Config{Mode: "lexical"}, candidates, nil)
+	withEmptyConfig := Rank(Config{Mode: "lexical", Priors: PriorConfig{}}, candidates, nil)
 
 	if !reflect.DeepEqual(plain, withEmptyConfig) {
 		t.Fatalf("an empty prior config changed the results:\n%+v\n%+v", plain, withEmptyConfig)
 	}
 	for _, result := range plain {
 		if result.MetadataBoost != 0 || result.MetadataFactors != nil {
-			t.Fatalf("result %s carries prior fields while priors are off: %+v", result.ChunkID, result)
+			t.Fatalf("result %s carries prior fields while priors are off: %+v", result.Candidate.ChunkID, result)
 		}
 	}
 }
 
-func TestFuseAppliesPriorsDeterministically(t *testing.T) {
-	request := Request{
+func TestRankAppliesPriorsDeterministically(t *testing.T) {
+	cfg := Config{
 		Mode:   "lexical",
 		Priors: PriorConfig{Priors: []Prior{PriorSeed, PriorDepth, PriorRichness}, Strength: 0.15},
 	}
@@ -241,15 +204,15 @@ func TestFuseAppliesPriorsDeterministically(t *testing.T) {
 		{ChunkID: "c", LexicalScoreRaw: 8, SourceType: "confluence2md", Attributes: map[string]any{db.AttrIsSeed: true, db.AttrDepth: 0}},
 	}
 
-	first := fuse(request, candidates, nil)
+	first := Rank(cfg, candidates, nil)
 	for i := range 5 {
-		again := fuse(request, candidates, nil)
+		again := Rank(cfg, candidates, nil)
 		if !reflect.DeepEqual(first, again) {
 			t.Fatalf("run %d differed:\n%+v\n%+v", i, first, again)
 		}
 	}
 
-	if first[0].ChunkID != "c" {
-		t.Fatalf("the seed page at depth zero must lead, got %s", first[0].ChunkID)
+	if first[0].Candidate.ChunkID != "c" {
+		t.Fatalf("the seed page at depth zero must lead, got %s", first[0].Candidate.ChunkID)
 	}
 }

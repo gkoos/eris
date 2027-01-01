@@ -1,4 +1,4 @@
-package query
+package ranking
 
 import (
 	"fmt"
@@ -37,10 +37,10 @@ func ValidateSourceWeights(weights map[string]float64) error {
 	return nil
 }
 
-// usesRRF reports whether the request fuses the two channels by rank, which is the one
-// case where the raw scores play no part in the result.
-func usesRRF(req Request) bool {
-	return req.Mode != "lexical" && req.Mode != "vector" && req.Fusion == "rrf"
+// usesRRF reports whether a configuration fuses the two channels by rank, which is the
+// one case where the raw scores play no part in the result.
+func usesRRF(cfg Config) bool {
+	return cfg.Mode != "lexical" && cfg.Mode != "vector" && cfg.Fusion == "rrf"
 }
 
 // scaleRawScores multiplies the raw channel score of every candidate from a weighted
@@ -74,13 +74,9 @@ func scaleRawScores(candidates []db.Candidate, weights map[string]float64, scale
 // not pass through min-max normalisation, so a multiplier is enough. The metadata boost
 // the priors already folded into the score is scaled with it, so the boost still reports
 // its share of the score in the same units.
-func weightRankedScores(weights map[string]float64, combined map[string]*Result, candidates map[string]db.Candidate) {
-	for chunkID, result := range combined {
-		candidate, ok := candidates[chunkID]
-		if !ok {
-			continue
-		}
-		if weight, ok := weights[candidate.SourceID]; ok && weight != 1 {
+func weightRankedScores(weights map[string]float64, combined map[string]*RankedCandidate) {
+	for _, result := range combined {
+		if weight, ok := weights[result.Candidate.SourceID]; ok && weight != 1 {
 			result.Fused *= weight
 			result.MetadataBoost *= weight
 		}
